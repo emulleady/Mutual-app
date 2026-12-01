@@ -6,6 +6,9 @@ const SOCIO_TYPES = ["Activo", "Adherente", "Participante Activo", "Participante
 
 export default function Settings() {
   const readOnly = !can("settings.manage");
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupError, setBackupError] = useState<string | null>(null);
+  const isAdmin = localStorage.getItem("role") === "Administrador";
   const [rates, setRates] = useState<any[]>([]);
   const [rateType, setRateType] = useState<"daily" | "monthly">("monthly");
   const [rateValue, setRateValue] = useState("");
@@ -351,6 +354,28 @@ export default function Settings() {
           ))}
         </tbody>
       </table>
+
+      {isAdmin && (
+        <>
+          <h1 style={{ marginTop: 40 }}>Respaldo en Excel</h1>
+          <p style={{ maxWidth: 760 }}>
+            Descarga toda la información (asociados, familiares, empresas, órdenes, cuotas, pagos, caja, etc.) en un solo Excel,
+            con una hoja de <strong>Liquidación</strong> con fórmulas para poder seguir operando si la aplicación no estuviera disponible.
+            Tiene datos personales: guardalo en un lugar protegido.
+          </p>
+          {backupError && <div className="error-box">{backupError}</div>}
+          <button
+            disabled={backupBusy}
+            onClick={async () => {
+              setBackupBusy(true); setBackupError(null);
+              try { await api.downloadBackupExcel(); } catch (e: any) { setBackupError(e.message || "No se pudo descargar"); }
+              setBackupBusy(false);
+            }}
+          >
+            {backupBusy ? "Generando Excel..." : "Descargar respaldo en Excel"}
+          </button>
+        </>
+      )}
 
       <h1 style={{ marginTop: 40 }}>Servicios</h1>
       <p className="note">

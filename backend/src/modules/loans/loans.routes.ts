@@ -18,6 +18,9 @@ const loanSchema = z.object({
   grantedAt: z.string().datetime().optional(),
   // Numero de orden real (por ejemplo el del papel) en vez del automatico.
   orderNumber: z.string().trim().min(1).optional(),
+  // Persona autorizada a retirar la orden (opcional).
+  authorizedName: z.string().trim().max(100).optional(),
+  authorizedDni: z.string().trim().max(20).optional(),
 });
 
 // "1166" -> "A-000001166". Si ya viene con letras/guion se respeta tal cual.
@@ -258,6 +261,8 @@ router.post("/", requirePermission("orders.create"), async (req: AuthenticatedRe
       installmentsCount: data.installmentsCount,
       installmentValue,
       grantedAt,
+      authorizedName: data.authorizedName || null,
+      authorizedDni: data.authorizedDni || null,
       createdByUserId: req.user?.id,
       installments: {
         create: Array.from({ length: data.installmentsCount }, (_, i) => {
@@ -416,6 +421,36 @@ router.get("/:id/forms/orden-compra", requirePermission("orders.view"), async (r
 // ordenes hechas antes del sistema). Requiere el permiso "orders.setDate".
 // Si cambia la fecha, se recalculan los vencimientos de las cuotas que
 // todavia NO estan pagas; las pagas no se tocan.
+// Cargar o cambiar la persona autorizada a retirar la orden (mientras no esté firmada).
+const authorizedSchema = z.object({
+  authorizedName: z.string().trim().max(100).optional().default(""),
+  authorizedDni: z.string().trim().max(20).optional().default(""),
+});
+
+router.put("/:id/authorized", requirePermission("orders.create"), async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  const parsed = authorizedSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const loan = await prisma.loan.findUnique({ where: { id } });
+  if (!loan) return res.status(404).json({ error: "Orden de compra no encontrada" });
+  if (loan.signatureImage) {
+    return res.status(400).json({ error: "La orden ya está firmada: el autorizado se completa a mano en la copia impresa" });
+  }
+  const updated = await prisma.loan.update({
+    where: { id },
+    data: { authorizedName: parsed.data.authorizedName || null, authorizedDni: parsed.data.authorizedDni || null },
+  });
+  await logAudit({
+    userId: req.user?.id,
+    action: "update",
+    entityType: "loan",
+    entityId: id,
+    beforeData: { authorizedName: loan.authorizedName, authorizedDni: loan.authorizedDni },
+    afterData: { authorizedName: updated.authorizedName, authorizedDni: updated.authorizedDni },
+  });
+  res.json({ ok: true, authorizedName: updated.authorizedName, authorizedDni: updated.authorizedDni });
+});
+
 const editLoanSchema = z.object({
   grantedAt: z.string().datetime().optional(),
   orderNumber: z.string().trim().min(1).optional(),

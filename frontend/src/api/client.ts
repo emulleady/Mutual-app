@@ -102,6 +102,8 @@ export const api = {
     request(`/affiliates/${id}/activate`, { method: "POST", body: JSON.stringify(data || {}) }),
   loansByAffiliate: (affiliateId: number) => request(`/loans/affiliate/${affiliateId}`),
   getLoan: (id: number) => request(`/loans/${id}`),
+  setLoanAuthorized: (id: number, authorizedName: string, authorizedDni: string) =>
+    request(`/loans/${id}/authorized`, { method: "PUT", body: JSON.stringify({ authorizedName, authorizedDni }) }),
   createLoan: (data: unknown) => request("/loans", { method: "POST", body: JSON.stringify(data) }),
   updateLoan: (id: number, data: unknown) =>
     request(`/loans/${id}`, { method: "PUT", body: JSON.stringify(data) }),
@@ -112,6 +114,7 @@ export const api = {
   signLoan: (loanId: number, image: string) =>
     request(`/loans/${loanId}/signature`, { method: "POST", body: JSON.stringify({ image }) }),
   deleteLoan: (loanId: number) => request(`/loans/${loanId}`, { method: "DELETE" }),
+  downloadBackupExcel: () => downloadFile("/settings/backup-excel", "respaldo-mutual.xlsx"),
   getInterestRates: () => request("/settings/interest-rate"),
   setInterestRate: (data: unknown) =>
     request("/settings/interest-rate", { method: "POST", body: JSON.stringify(data) }),

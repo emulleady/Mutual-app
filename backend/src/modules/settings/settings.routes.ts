@@ -4,9 +4,29 @@ import { prisma } from "../../db";
 import { AuthenticatedRequest, requireAuth, requirePermission } from "../../middleware/auth";
 import { logAudit } from "../../middleware/audit";
 import { getClosingDay, statementShift } from "../loans/statement";
+import { buildBackupWorkbook } from "../backup/backupExcel";
 
 const router = Router();
 router.use(requireAuth);
+
+// Excel de respaldo y contingencia con toda la base (solo administradores).
+router.get("/backup-excel", async (req: AuthenticatedRequest, res) => {
+  if (req.user?.roleName !== "Administrador") {
+    return res.status(403).json({ error: "Solo los administradores pueden descargar el respaldo" });
+  }
+  try {
+    const wb = await buildBackupWorkbook();
+    const stamp = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+    await logAudit({ userId: req.user?.id, action: "create", entityType: "backup_excel", afterData: { stamp } });
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename="respaldo-mutual-${stamp}.xlsx"`);
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (e: any) {
+    console.error("backup-excel", e);
+    if (!res.headersSent) res.status(500).json({ error: "No se pudo generar el respaldo" });
+  }
+});
 
 // Historial de tasas cargadas (nunca se borra ni se pisa un valor).
 router.get("/interest-rate", async (_req, res) => {

@@ -208,7 +208,9 @@ model Loan {
   signatureImage    String?  // firma manuscrita del asociado (PNG en base64, data URL)
   signedAt          DateTime?
   signatureName     String?  // aclaracion escrita por el asociado al firmar
-  signatureDni      String?  // DNI o documento escrito por el asociado al firmar
+  signatureDni      String?  // DNI o documento escrito por el asociado al firmar (ya no se pide)
+  authorizedName    String?  // persona autorizada a retirar la orden (opcional)
+  authorizedDni     String?
   signedByUserId    Int?     // usuario que tomo la firma en pantalla
   affiliate         Affiliate @relation(fields: [affiliateId], references: [id])
   installments      LoanInstallment[]

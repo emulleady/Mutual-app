@@ -8,7 +8,13 @@ export default function LoanPanel({ affiliateId }: { affiliateId: number }) {
   const [loans, setLoans] = useState<any[]>([]);
   const [selectedLoan, setSelectedLoan] = useState<any | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ loanType: "", amount: "", installmentsCount: "", orderDate: "", orderNumber: "" });
+  const EMPTY_FORM = { loanType: "", amount: "", installmentsCount: "", orderDate: "", orderNumber: "", authorizedName: "", authorizedDni: "" };
+  const [form, setForm] = useState(EMPTY_FORM);
+  // Familiares del asociado: se pueden elegir como autorizados a retirar la orden.
+  const [family, setFamily] = useState<any[]>([]);
+  const [authEditing, setAuthEditing] = useState(false);
+  const [authForm, setAuthForm] = useState({ name: "", dni: "" });
+  const [authError, setAuthError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const canSetDate = hasPermission("orders.setDate");
   const [editing, setEditing] = useState(false);
@@ -26,6 +32,11 @@ export default function LoanPanel({ affiliateId }: { affiliateId: number }) {
   }
 
   useEffect(loadLoans, [affiliateId]);
+  useEffect(() => {
+    api.getAffiliate(affiliateId)
+      .then((a: any) => setFamily((a?.dependents || []).filter((d: any) => d.active !== false)))
+      .catch(() => {});
+  }, [affiliateId]);
 
   async function openLoan(id: number) {
     const detail = await api.getLoan(id);
@@ -47,9 +58,11 @@ export default function LoanPanel({ affiliateId }: { affiliateId: number }) {
           ? { grantedAt: new Date(`${form.orderDate}T12:00:00`).toISOString() }
           : {}),
         ...(canSetDate && form.orderNumber.trim() ? { orderNumber: form.orderNumber.trim() } : {}),
+        ...(form.authorizedName.trim() ? { authorizedName: form.authorizedName.trim() } : {}),
+        ...(form.authorizedDni.trim() ? { authorizedDni: form.authorizedDni.trim() } : {}),
       });
       setShowForm(false);
-      setForm({ loanType: "", amount: "", installmentsCount: "", orderDate: "", orderNumber: "" });
+      setForm(EMPTY_FORM);
       loadLoans();
       if (canSign && created?.id) setAskSign(created);
     } catch (err: any) {
@@ -138,6 +151,48 @@ export default function LoanPanel({ affiliateId }: { affiliateId: number }) {
   const activeLoans = loans.filter((l) => l.status === "active" || l.status === "overdue");
   const historicalLoans = loans.filter((l) => l.status !== "active" && l.status !== "overdue");
 
+  async function saveAuthorized(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError(null);
+    try {
+      await api.setLoanAuthorized(selectedLoan.id, authForm.name.trim(), authForm.dni.trim());
+      setAuthEditing(false);
+      await openLoan(selectedLoan.id);
+    } catch (err: any) {
+      setAuthError(err.message || "No se pudo guardar");
+    }
+  }
+
+  // Elegir un familiar completa nombre y DNI; igual se pueden escribir a mano.
+  function pickFamily(id: string, apply: (name: string, dni: string) => void) {
+    const d = family.find((f: any) => String(f.id) === id);
+    if (d) apply(d.fullName || "", d.dni || "");
+  }
+
+  const authorizedFields = (name: string, dni: string, set: (name: string, dni: string) => void) => (
+    <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
+      {family.length > 0 && (
+        <label style={{ display: "flex", flexDirection: "column", fontSize: 12, gap: 2 }}>
+          Elegir un familiar
+          <select defaultValue="" onChange={(e) => pickFamily(e.target.value, set)}>
+            <option value="">—</option>
+            {family.map((f: any) => (
+              <option key={f.id} value={f.id}>{f.fullName}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label style={{ display: "flex", flexDirection: "column", fontSize: 12, gap: 2 }}>
+        Nombre y apellido
+        <input value={name} onChange={(e) => set(e.target.value, dni)} />
+      </label>
+      <label style={{ display: "flex", flexDirection: "column", fontSize: 12, gap: 2 }}>
+        DNI
+        <input value={dni} onChange={(e) => set(name, e.target.value)} />
+      </label>
+    </div>
+  );
+
   if (selectedLoan) {
     return (
       <div>
@@ -195,6 +250,26 @@ export default function LoanPanel({ affiliateId }: { affiliateId: number }) {
             <button type="button" className="small-button" onClick={() => setEditing(false)}>Cancelar</button>
           </form>
         )}
+        <p>
+          Socio autorizado:{" "}
+          {selectedLoan.authorizedName
+            ? <strong>{selectedLoan.authorizedName}{selectedLoan.authorizedDni ? ` — DNI ${selectedLoan.authorizedDni}` : ""}</strong>
+            : <span className="note">no cargado (queda en blanco para completar a mano)</span>}{" "}
+          {canCreate && !selectedLoan.signatureImage && !authEditing && (
+            <button className="small-button" onClick={() => {
+              setAuthForm({ name: selectedLoan.authorizedName || "", dni: selectedLoan.authorizedDni || "" });
+              setAuthEditing(true);
+            }}>{selectedLoan.authorizedName ? "Cambiar" : "Cargar socio autorizado"}</button>
+          )}
+        </p>
+        {authEditing && (
+          <form className="inline-form" onSubmit={saveAuthorized}>
+            {authorizedFields(authForm.name, authForm.dni, (n, d) => setAuthForm({ name: n, dni: d }))}
+            {authError && <div className="error-box">{authError}</div>}
+            <button type="submit">Guardar</button>
+            <button type="button" className="small-button" onClick={() => setAuthEditing(false)}>Cancelar</button>
+          </form>
+        )}
         <p>Estado: <span className={`badge badge-loan-${selectedLoan.status}`}>{translate(loanStatusLabels, selectedLoan.status)}</span></p>
         <table className="data-table">
           <thead>
@@ -240,6 +315,10 @@ export default function LoanPanel({ affiliateId }: { affiliateId: number }) {
             onChange={(e) => setForm({ ...form, amount: e.target.value })} required />
           <input placeholder="Cantidad de cuotas" type="number" value={form.installmentsCount}
             onChange={(e) => setForm({ ...form, installmentsCount: e.target.value })} required />
+          <div style={{ width: "100%" }}>
+            <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 2 }}>Socio autorizado (opcional)</div>
+            {authorizedFields(form.authorizedName, form.authorizedDni, (n, d) => setForm({ ...form, authorizedName: n, authorizedDni: d }))}
+          </div>
           {error && <div className="error-box">{error}</div>}
           {canSetDate && (
             <label style={{ display: "flex", flexDirection: "column", fontSize: 12, gap: 2 }}>

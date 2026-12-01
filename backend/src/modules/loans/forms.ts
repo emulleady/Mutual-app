@@ -183,8 +183,18 @@ export function generateOrdenCompraPdf(res: Response, loan: any, affiliate: any,
 
   const lastInstallment = (loan.installments || [])[loan.installments?.length - 1];
   fieldLine(doc, "Vencimiento:", lastInstallment ? fmtDate(lastInstallment.dueDate) : "", 35, y, 65, 260);
+  y += ROW + 6;
+
+  // Socio autorizado (quien retira la orden): si está cargado en el sistema sale
+  // impreso; si no, quedan las líneas en blanco para completar a mano.
+  doc.fontSize(10.5).font("Helvetica-Bold").fillColor("#000000").text("SOCIO AUTORIZADO:", 35, y, { underline: true });
+  y += 24;
+  fieldLine(doc, "Nombre y Apellido:", loan.authorizedName || "", 35, y, 100, 255);
+  fieldLine(doc, "DNI:", loan.authorizedDni || "", 300, y, 30, 115);
+  fieldLine(doc, "Firma:", "", 425, y, 35, 135);
+
   // Espacio generoso para firmar (a mano o con la firma digital).
-  y += ROW + 84;
+  y += ROW + 70;
 
   // Sello de la Mutual: nombre de quien hizo la orden y, debajo, su cargo.
   if (sealer && sealer.name) {
@@ -231,6 +241,7 @@ export function generateOrdenCompraPdf(res: Response, loan: any, affiliate: any,
     doc.text("Aclaración", 350, y, { width: 100, align: "center" });
     doc.text("D.N.I.", 460, y, { width: 100, align: "center" });
   }
+
 
   doc.end();
 }
