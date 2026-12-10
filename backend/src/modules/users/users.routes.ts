@@ -207,6 +207,9 @@ router.post("/:id/role", async (req: AuthenticatedRequest, res) => {
   ]);
   if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
   if (!role) return res.status(404).json({ error: "Rol no encontrado" });
+  if (role.name === "Empresa" || user.role.name === "Empresa") {
+    return res.status(400).json({ error: "El rol Empresa se maneja desde Empresas → Acceso al portal" });
+  }
 
   await prisma.user.update({ where: { id }, data: { roleId: role.id } });
 
@@ -310,6 +313,11 @@ router.post("/", async (req: AuthenticatedRequest, res) => {
   const data = parsed.data;
   const existing = await prisma.user.findUnique({ where: { username: data.username } });
   if (existing) return res.status(400).json({ error: "Ese nombre de usuario ya existe" });
+
+  const targetRole = await prisma.role.findUnique({ where: { id: data.roleId } });
+  if (targetRole?.name === "Empresa") {
+    return res.status(400).json({ error: "Los accesos de empresa se crean desde Empresas → Acceso al portal" });
+  }
 
   const passwordHash = await bcrypt.hash(data.password, 10);
   const created = await prisma.user.create({

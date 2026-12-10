@@ -7,7 +7,9 @@ import dashboardRoutes from "./modules/affiliates/dashboard.routes";
 import loansRoutes from "./modules/loans/loans.routes";
 import settingsRoutes from "./modules/settings/settings.routes";
 import servicesRoutes from "./modules/services/services.routes";
-import { ensurePermissionsExist } from "./modules/users/permissionCatalog";
+import { ensurePermissionsExist, ensureCompanyRole } from "./modules/users/permissionCatalog";
+import portalRoutes from "./modules/portal/portal.routes";
+import companyRequestsRoutes from "./modules/portal/companyRequests.routes";
 import usersRoutes from "./modules/users/users.routes";
 import companiesRoutes from "./modules/companies/companies.routes";
 import auditRoutes from "./modules/audit/audit.routes";
@@ -40,11 +42,14 @@ app.use("/api/agreements", agreementsRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/finance", financeRoutes);
 app.use("/api/pharmacy", pharmacyRoutes);
+app.use("/api/portal", portalRoutes);
+app.use("/api/company-requests", companyRequestsRoutes);
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 
 const port = process.env.PORT || 4000;
 ensurePermissionsExist().catch((e) => console.error("No se pudieron crear los permisos:", e));
+ensureCompanyRole().catch((e) => console.error("No se pudo crear el rol Empresa:", e));
 syncDependentsWithTitular()
   .then((n) => n > 0 && console.log(`Familiares dados de baja junto con su titular: ${n}`))
   .catch((e) => console.error("No se pudo sincronizar familiares:", e));

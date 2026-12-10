@@ -45,6 +45,20 @@ async function uploadFile(path: string, file: File) {
   return res.json();
 }
 
+async function sendForm(path: string, formData: FormData) {
+  const token = getToken();
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    body: formData,
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.error?.toString() || `Error ${res.status}`);
+  }
+  return res.json();
+}
+
 async function downloadFile(path: string, fallbackFileName: string) {
   const token = getToken();
   const res = await fetch(`${API_BASE}${path}`, {
@@ -74,6 +88,34 @@ async function downloadFile(path: string, fallbackFileName: string) {
 export const api = {
   login: (username: string, password: string) =>
     request("/auth/login", { method: "POST", body: JSON.stringify({ username, password }) }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request("/auth/change-password", { method: "POST", body: JSON.stringify({ currentPassword, newPassword }) }),
+  // Portal de empresas
+  portalMe: () => request("/portal/me"),
+  portalAffiliates: (status: string) => request(`/portal/affiliates?status=${status}`),
+  downloadPortalLiquidacion: (month: string) =>
+    downloadFile(`/portal/liquidacion?month=${month}`, `liquidacion-${month}.xlsx`),
+  portalRequests: () => request("/portal/requests"),
+  portalCreateRequest: (data: Record<string, string | number>, file?: File | null) => {
+    const fd = new FormData();
+    Object.entries(data).forEach(([k, v]) => fd.append(k, String(v)));
+    if (file) fd.append("file", file);
+    return sendForm("/portal/requests", fd);
+  },
+  downloadRequestAttachment: (id: number) =>
+    downloadFile(`/company-requests/${id}/attachment`, "formulario-baja.pdf"),
+  // Acceso de una empresa al portal (lo administra la Mutual)
+  portalUser: (companyId: number) => request(`/companies/${companyId}/portal-user`),
+  createPortalUser: (companyId: number, data: unknown) =>
+    request(`/companies/${companyId}/portal-user`, { method: "POST", body: JSON.stringify(data) }),
+  resetPortalUser: (companyId: number) =>
+    request(`/companies/${companyId}/portal-user/reset-password`, { method: "POST" }),
+  togglePortalUser: (companyId: number) =>
+    request(`/companies/${companyId}/portal-user/toggle-active`, { method: "POST" }),
+  companyRequests: (status: string) => request(`/company-requests?status=${status}`),
+  companyRequestsCount: () => request("/company-requests/count"),
+  resolveCompanyRequest: (id: number, status: string, note: string) =>
+    request(`/company-requests/${id}`, { method: "PUT", body: JSON.stringify({ status, note }) }),
   dashboard: () => request("/dashboard"),
   searchIndex: () => request("/affiliates/search-index"),
   searchAffiliates: (q: string) => request(`/affiliates/search?q=${encodeURIComponent(q)}`),
@@ -164,6 +206,8 @@ export const api = {
   createCompany: (data: unknown) => request("/companies", { method: "POST", body: JSON.stringify(data) }),
   updateCompany: (id: number, data: unknown) =>
     request(`/companies/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteCompany: (id: number, confirmName: string) =>
+    request(`/companies/${id}/delete`, { method: "POST", body: JSON.stringify({ confirmName }) }),
   toggleCompanyActive: (id: number) => request(`/companies/${id}/toggle-active`, { method: "POST" }),
   listAgreements: (kind?: string) => request(`/agreements${kind ? `?kind=${kind}` : ""}`),
   createAgreement: (data: unknown) => request("/agreements", { method: "POST", body: JSON.stringify(data) }),

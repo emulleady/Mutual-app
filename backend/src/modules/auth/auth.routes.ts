@@ -3,8 +3,11 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { prisma } from "../../db";
 import { logAudit } from "../../middleware/audit";
+import { AuthenticatedRequest, requireAuth } from "../../middleware/auth";
 
 const router = Router();
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MINUTES = 15;
 
 // Login: valida usuario/contraseña, devuelve JWT.
 // No revela si fallo el usuario o la contraseña (mismo mensaje genérico)
@@ -27,10 +30,25 @@ router.post("/login", async (req, res) => {
     return res.status(401).json(genericError);
   }
 
+  // Bloqueo temporal tras varios intentos fallidos seguidos.
+  if (user.lockedUntil && user.lockedUntil.getTime() > Date.now()) {
+    return res.status(429).json({ error: "Demasiados intentos fallidos. Probá de nuevo en unos minutos." });
+  }
+
   const valid = await bcrypt.compare(password, user.passwordHash);
   if (!valid) {
+    const failed = (user.failedLogins || 0) + 1;
+    const lock = failed >= MAX_FAILED_LOGINS;
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { failedLogins: lock ? 0 : failed, lockedUntil: lock ? new Date(Date.now() + LOCK_MINUTES * 60 * 1000) : null },
+    });
     return res.status(401).json(genericError);
   }
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { failedLogins: 0, lockedUntil: null, lastLoginAt: new Date() },
+  });
 
   const token = jwt.sign({ userId: user.id }, process.env.JWT_SECRET as string, {
     expiresIn: process.env.JWT_EXPIRES_IN || "30m",
@@ -81,8 +99,35 @@ router.post("/login", async (req, res) => {
       fullName: user.fullName,
       role: user.role.name,
       permissions,
+      mustChangePassword: user.mustChangePassword,
+      companyId: user.companyId ?? null,
     },
   });
+});
+
+// Cambio de contraseña del propio usuario (obligatorio en el primer ingreso
+// de un usuario de empresa).
+router.post("/change-password", requireAuth, async (req: AuthenticatedRequest, res) => {
+  const { currentPassword, newPassword } = req.body as { currentPassword?: string; newPassword?: string };
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ error: "Completá la contraseña actual y la nueva" });
+  }
+  if (newPassword.length < 10 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+    return res.status(400).json({ error: "La nueva contraseña debe tener al menos 10 caracteres, con letras y números" });
+  }
+  const user = await prisma.user.findUnique({ where: { id: req.user!.id } });
+  if (!user || !(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    return res.status(400).json({ error: "La contraseña actual no es correcta" });
+  }
+  if (await bcrypt.compare(newPassword, user.passwordHash)) {
+    return res.status(400).json({ error: "La nueva contraseña tiene que ser distinta de la actual" });
+  }
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { passwordHash: await bcrypt.hash(newPassword, 10), mustChangePassword: false },
+  });
+  await logAudit({ userId: user.id, action: "update", entityType: "user", entityId: user.id, afterData: { passwordChanged: true }, ipAddress: req.ip });
+  res.json({ ok: true });
 });
 
 export default router;

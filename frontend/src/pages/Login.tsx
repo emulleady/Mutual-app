@@ -4,7 +4,7 @@ import { api } from "../api/client";
 export default function Login({
   onLogin,
 }: {
-  onLogin: (token: string, role: string, permissions: string[]) => void;
+  onLogin: (token: string, role: string, permissions: string[], mustChangePassword: boolean) => void;
 }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -17,7 +17,7 @@ export default function Login({
     setLoading(true);
     try {
       const data = await api.login(username, password);
-      onLogin(data.token, data.user.role, data.user.permissions || []);
+      onLogin(data.token, data.user.role, data.user.permissions || [], !!data.user.mustChangePassword);
     } catch (err: any) {
       setError(err.message || "No se pudo iniciar sesión");
     } finally {

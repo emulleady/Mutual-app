@@ -8,6 +8,7 @@ export interface AuthenticatedRequest extends Request {
     username: string;
     roleId: number;
     roleName: string;
+    companyId: number | null;
   };
 }
 
@@ -45,7 +46,21 @@ export async function requireAuth(
       username: user.username,
       roleId: user.roleId,
       roleName: user.role.name,
+      companyId: user.companyId ?? null,
     };
+
+    const path = req.baseUrl || "";
+    const isAuthArea = path.startsWith("/api/auth");
+    // Clave temporal: hasta cambiarla solo se puede usar el cambio de contraseña.
+    if (user.mustChangePassword && !isAuthArea) {
+      return res.status(403).json({ error: "Tenés que cambiar la contraseña para continuar", code: "MUST_CHANGE_PASSWORD" });
+    }
+    // Los usuarios de empresa SOLO pueden usar el portal. Todo lo demás de la
+    // aplicación les está vedado por defecto, aunque algún día se agregue una
+    // ruta nueva sin permisos propios.
+    if (user.role.name === "Empresa" && !isAuthArea && !path.startsWith("/api/portal")) {
+      return res.status(403).json({ error: "Sin acceso" });
+    }
     next();
   } catch {
     return res.status(401).json({ error: "Token invalido o expirado" });

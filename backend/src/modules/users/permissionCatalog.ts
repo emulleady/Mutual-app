@@ -69,3 +69,14 @@ export async function ensurePermissionsExist(): Promise<void> {
     }
   }
 }
+
+// Rol de los accesos de empresa (portal). No tiene permisos internos: el
+// backend solo les deja usar /api/portal (ver middleware/auth.ts).
+export async function ensureCompanyRole(): Promise<void> {
+  const found = await prisma.role.findUnique({ where: { name: "Empresa" } });
+  if (!found) {
+    await prisma.role.create({
+      data: { name: "Empresa", description: "Acceso de solo lectura de una empresa a sus asociados (portal)" },
+    });
+  }
+}

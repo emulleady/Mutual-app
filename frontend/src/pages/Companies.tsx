@@ -1,5 +1,7 @@
 import { can } from "../utils/permissions";
 import { useEffect, useState } from "react";
+import PortalAccess from "../components/PortalAccess";
+import { hasPermission } from "../utils/permissions";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { affiliateStatusLabels, translate } from "../utils/labels";
@@ -72,6 +74,22 @@ export default function Companies() {
     }
   }
 
+  async function handleDelete() {
+    if (!selected) return;
+    const typed = window.prompt(
+      `Vas a ELIMINAR la empresa "${selected.name}". Esto no se puede deshacer.\n\nPara confirmar, escribí el nombre exacto de la empresa:`
+    );
+    if (typed === null) return;
+    setError(null);
+    try {
+      await api.deleteCompany(selected.id, typed);
+      setSelected(null);
+      load();
+    } catch (err: any) {
+      window.alert(err.message || "No se pudo eliminar la empresa");
+    }
+  }
+
   async function handleToggle(id: number) {
     await api.toggleCompanyActive(id);
     load();
@@ -103,6 +121,11 @@ export default function Companies() {
             <button className="small-button" onClick={() => api.downloadCompanyReportPdf(selected.id, selected.name)}>
               Descargar PDF
             </button>
+            {localStorage.getItem("role") === "Administrador" && (
+              <button className="small-button" style={{ color: "var(--bad-text)" }} onClick={handleDelete}>
+                Eliminar empresa
+              </button>
+            )}
           </div>
         </div>
         <div className="inline-form" style={{ marginBottom: 16 }}>
@@ -125,6 +148,8 @@ export default function Companies() {
           <dt>Email de contacto</dt><dd style={{ whiteSpace: "pre-line" }}>{selected.contactEmail || "—"}</dd>
           <dt>Celular de contacto</dt><dd style={{ whiteSpace: "pre-line" }}>{selected.contactMobile || "—"}</dd>
         </dl>
+
+        {hasPermission("users.manage") && <PortalAccess companyId={selected.id} companyActive={selected.active} />}
 
         <h3>Asociados activos en esta empresa ({selected.affiliates.length})</h3>
         <table className="data-table">

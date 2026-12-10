@@ -61,8 +61,15 @@ model User {
   branchId     Int?
   active       Boolean  @default(true)
   createdAt    DateTime @default(now())
+  // Acceso de una empresa (rol "Empresa"): ve solo los datos de esa empresa.
+  companyId          Int?
+  mustChangePassword Boolean   @default(false)
+  failedLogins       Int       @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
   role         Role     @relation(fields: [roleId], references: [id])
   branch       Branch?  @relation(fields: [branchId], references: [id])
+  company      Company? @relation(fields: [companyId], references: [id])
   auditLogs    AuditLog[]
   affiliateEvents AffiliateEvent[]
   directPermissions UserPermission[]
@@ -100,8 +107,37 @@ model Company {
   affiliates  Affiliate[]
   periods     AffiliateMembershipPeriod[]
   payments    CompanyPayment[]
+  portalUsers User[]
+  requests    CompanyRequest[]
 
   @@map("companies")
+}
+
+// Solicitudes de altas y bajas que las empresas envían desde su portal.
+// No cambian nada por sí solas: la Mutual las revisa y las resuelve.
+model CompanyRequest {
+  id                Int       @id @default(autoincrement())
+  companyId         Int
+  type              String    // "alta" | "baja"
+  status            String    @default("pendiente") // pendiente | resuelta | rechazada
+  affiliateId       Int?      // en una baja, el asociado de la empresa
+  personName        String
+  personDni         String
+  note              String?
+  requestedByUserId Int
+  createdAt         DateTime  @default(now())
+  resolvedByUserId  Int?
+  resolvedAt        DateTime?
+  resolutionNote    String?
+  // Formulario de baja firmado que adjunta la empresa (PDF o imagen, hasta 5 MB).
+  // Se guarda en la base porque el disco del servidor en Render no es permanente.
+  attachmentName    String?
+  attachmentMime    String?
+  attachmentData    Bytes?
+  company           Company   @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, status])
+  @@map("company_requests")
 }
 
 model Affiliate {

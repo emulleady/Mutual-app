@@ -120,8 +120,18 @@ export default function Layout({
     </>
   );
 
+  // Solicitudes de empresas pendientes (altas y bajas): se muestran como globito.
+  const [pendingRequests, setPendingRequests] = useState(0);
+  useEffect(() => {
+    if (!canCompanies) return;
+    const load = () => api.companyRequestsCount().then((r: any) => setPendingRequests(r?.pending || 0)).catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    return () => clearInterval(t);
+  }, [canCompanies, location.pathname]);
+
   const isActive = (to: string) => (to === "/" ? location.pathname === "/" : location.pathname.startsWith(to));
-  type MenuLink = { to: string; label: string };
+  type MenuLink = { to: string; label: string; badge?: number };
   const tesoreria: MenuLink[] = [
     ...(canFinance ? [{ to: "/caja", label: "Caja" }, { to: "/cobranzas", label: "Cobranzas" }] : []),
   ];
@@ -131,9 +141,9 @@ export default function Layout({
     ...(canAudit ? [{ to: "/auditoria", label: "Auditoría" }] : []),
   ];
   // Menu del panel lateral: accesos directos y grupos (Tesoreria, Administracion).
-  const menu: ({ to: string; label: string } | { group: string; items: MenuLink[] })[] = [
+  const menu: (MenuLink | { group: string; items: MenuLink[] })[] = [
     ...(isAdmin ? [{ to: "/", label: "Resumen" }] : []),
-    ...(canCompanies ? [{ to: "/empresas", label: "Empresas" }] : []),
+    ...(canCompanies ? [{ to: "/empresas", label: "Empresas" }, { to: "/solicitudes", label: "Solicitudes", badge: pendingRequests }] : []),
     ...(canPharmacy ? [{ to: "/farmacia", label: "Farmacia" }] : []),
     ...(canInventory ? [{ to: "/inventario", label: "Inventario" }] : []),
     ...(!pharmacyOnly ? [{ to: "/deporte", label: "Deporte" }] : []),
@@ -210,6 +220,7 @@ export default function Layout({
           {canUsers && <Link to="/usuarios">Usuarios</Link>}
           {canUsers && <Link to="/roles">Roles</Link>}
           {canCompanies && <Link to="/empresas">Empresas</Link>}
+          {canCompanies && <Link to="/solicitudes">Solicitudes{pendingRequests ? ` (${pendingRequests})` : ""}</Link>}
           {canAudit && <Link to="/auditoria">Auditoría</Link>}
           {canAgreements && <Link to="/convenios">Convenios</Link>}
           {!pharmacyOnly && <Link to="/deporte">Deporte</Link>}
@@ -246,7 +257,10 @@ export default function Layout({
         <nav className="side-menu" aria-label="Menú principal">
           {menu.map((entry, i) =>
             "to" in entry ? (
-              <Link key={i} to={entry.to} className={isActive(entry.to) ? "side-link active" : "side-link"}>{entry.label}</Link>
+              <Link key={i} to={entry.to} className={isActive(entry.to) ? "side-link active" : "side-link"}>
+                {entry.label}
+                {entry.badge ? <span className="menu-badge">{entry.badge}</span> : null}
+              </Link>
             ) : (
               <details key={i} open={entry.items.some((it) => isActive(it.to)) || undefined}>
                 <summary>{entry.group}</summary>

@@ -4,6 +4,8 @@ import * as XLSX from "xlsx";
 import PDFDocument from "pdfkit";
 import path from "path";
 import multer from "multer";
+import crypto from "crypto";
+import bcrypt from "bcryptjs";
 import { prisma } from "../../db";
 import { AuthenticatedRequest, requireAuth, requirePermission, requireAreaAccess } from "../../middleware/auth";
 import { logAudit } from "../../middleware/audit";
@@ -26,6 +28,107 @@ router.get("/", async (_req, res) => {
 // Detalle de una empresa con los afiliados que trabajan ahi (para el
 // descuento por recibo de sueldo). En Etapa 3 tambien va a listar los
 // beneficios en los que esta empresa figura como proveedor.
+
+// ---------------- Acceso de la empresa al portal (un usuario por empresa) ----------------
+// Solo quien puede administrar usuarios. La clave temporal se muestra una sola
+// vez y la persona tiene que cambiarla en su primer ingreso.
+function makeTempPassword(): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+  let out = "";
+  for (let i = 0; i < 12; i++) out += chars[crypto.randomInt(chars.length)];
+  return out + "7";
+}
+
+function usernameFrom(name: string): string {
+  const base = name
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "empresa";
+  return `rrhh-${base}`;
+}
+
+async function findPortalUser(companyId: number) {
+  return prisma.user.findFirst({ where: { companyId, role: { name: "Empresa" } }, include: { role: true } });
+}
+
+router.get("/:id/portal-user", requirePermission("users.manage"), async (req, res) => {
+  const user = await findPortalUser(Number(req.params.id));
+  if (!user) return res.json({ exists: false });
+  res.json({
+    exists: true,
+    username: user.username,
+    fullName: user.fullName,
+    active: user.active,
+    mustChangePassword: user.mustChangePassword,
+    lastLoginAt: user.lastLoginAt,
+    locked: !!(user.lockedUntil && user.lockedUntil.getTime() > Date.now()),
+  });
+});
+
+router.post("/:id/portal-user", requirePermission("users.manage"), async (req: AuthenticatedRequest, res) => {
+  const companyId = Number(req.params.id);
+  const company = await prisma.company.findUnique({ where: { id: companyId } });
+  if (!company) return res.status(404).json({ error: "Empresa no encontrada" });
+  if (await findPortalUser(companyId)) return res.status(400).json({ error: "Esta empresa ya tiene un acceso al portal" });
+
+  const role = await prisma.role.findUnique({ where: { name: "Empresa" } });
+  if (!role) return res.status(500).json({ error: "Falta el rol Empresa: reiniciá el servidor" });
+
+  const parsed = z.object({
+    username: z.string().trim().min(4).max(40).optional(),
+    fullName: z.string().trim().max(100).optional(),
+  }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "Datos inválidos" });
+
+  let username = parsed.data.username || usernameFrom(company.name);
+  if (!parsed.data.username) {
+    let n = 1;
+    const base = username;
+    while (await prisma.user.findUnique({ where: { username } })) username = `${base}-${++n}`;
+  } else if (await prisma.user.findUnique({ where: { username } })) {
+    return res.status(400).json({ error: "Ese nombre de usuario ya existe" });
+  }
+
+  const tempPassword = makeTempPassword();
+  const created = await prisma.user.create({
+    data: {
+      username,
+      passwordHash: await bcrypt.hash(tempPassword, 10),
+      fullName: parsed.data.fullName || `RRHH ${company.name}`,
+      roleId: role.id,
+      companyId,
+      mustChangePassword: true,
+    },
+  });
+  await logAudit({
+    userId: req.user?.id, action: "create", entityType: "portal_user", entityId: created.id,
+    afterData: { username, companyId }, ipAddress: req.ip,
+  });
+  res.status(201).json({ username, temporaryPassword: tempPassword });
+});
+
+router.post("/:id/portal-user/reset-password", requirePermission("users.manage"), async (req: AuthenticatedRequest, res) => {
+  const user = await findPortalUser(Number(req.params.id));
+  if (!user) return res.status(404).json({ error: "Esta empresa no tiene acceso al portal" });
+  const tempPassword = makeTempPassword();
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { passwordHash: await bcrypt.hash(tempPassword, 10), mustChangePassword: true, failedLogins: 0, lockedUntil: null },
+  });
+  await logAudit({ userId: req.user?.id, action: "update", entityType: "portal_user", entityId: user.id, afterData: { passwordReset: true }, ipAddress: req.ip });
+  res.json({ username: user.username, temporaryPassword: tempPassword });
+});
+
+router.post("/:id/portal-user/toggle-active", requirePermission("users.manage"), async (req: AuthenticatedRequest, res) => {
+  const user = await findPortalUser(Number(req.params.id));
+  if (!user) return res.status(404).json({ error: "Esta empresa no tiene acceso al portal" });
+  const updated = await prisma.user.update({ where: { id: user.id }, data: { active: !user.active } });
+  await logAudit({
+    userId: req.user?.id, action: "update", entityType: "portal_user", entityId: user.id,
+    beforeData: { active: user.active }, afterData: { active: updated.active }, ipAddress: req.ip,
+  });
+  res.json({ active: updated.active });
+});
+
 router.get("/:id", requireAreaAccess("companies"), async (req, res) => {
   const id = Number(req.params.id);
   const company = await prisma.company.findUnique({
@@ -188,6 +291,64 @@ router.post("/:id/toggle-active", requirePermission("companies.manage"), async (
   });
 
   res.json(updated);
+});
+
+// Eliminación definitiva de una empresa: solo el Administrador, y solo si no tiene
+// historia. Si tiene asociados (activos o dados de baja), períodos o pagos cargados
+// NO se puede borrar (se perdería la referencia de la liquidación): hay que
+// desactivarla. El nombre se confirma escribiéndolo para evitar borrados por error.
+router.post("/:id/delete", async (req: AuthenticatedRequest, res) => {
+  if (req.user?.roleName !== "Administrador") {
+    return res.status(403).json({ error: "Solo el Administrador puede eliminar empresas" });
+  }
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: "Empresa inválida" });
+  const company = await prisma.company.findUnique({ where: { id } });
+  if (!company) return res.status(404).json({ error: "Empresa no encontrada" });
+
+  const confirmName = String(req.body?.confirmName || "").trim();
+  if (confirmName.toLowerCase() !== company.name.trim().toLowerCase()) {
+    return res.status(400).json({ error: "El nombre escrito no coincide con el de la empresa" });
+  }
+
+  const [affiliates, periods, payments] = await Promise.all([
+    prisma.affiliate.count({ where: { companyId: id } }),
+    prisma.affiliateMembershipPeriod.count({ where: { companyId: id } }),
+    prisma.companyPayment.count({ where: { companyId: id } }),
+  ]);
+  if (affiliates > 0 || periods > 0 || payments > 0) {
+    const parts: string[] = [];
+    if (affiliates > 0) parts.push(`${affiliates} asociado(s) (activos o dados de baja)`);
+    if (periods > 0) parts.push(`${periods} período(s) de afiliación`);
+    if (payments > 0) parts.push(`${payments} pago(s) registrado(s)`);
+    return res.status(400).json({
+      error: `No se puede eliminar: tiene ${parts.join(", ")}. Desactivala en su lugar, o pasá los asociados a otra empresa.`,
+    });
+  }
+
+  // El acceso al portal no se borra (tiene historial de auditoría): se deshabilita,
+  // se desvincula y se libera el nombre de usuario.
+  await prisma.$transaction(async (tx: any) => {
+    const portalUsers = await tx.user.findMany({ where: { companyId: id }, select: { id: true, username: true } });
+    for (const u of portalUsers) {
+      await tx.user.update({
+        where: { id: u.id },
+        data: { active: false, companyId: null, username: `${u.username}-eliminada-${u.id}` },
+      });
+    }
+    await tx.companyRequest.deleteMany({ where: { companyId: id } });
+    await tx.company.delete({ where: { id } });
+  });
+
+  await logAudit({
+    userId: req.user?.id,
+    action: "delete",
+    entityType: "company",
+    entityId: id,
+    beforeData: { name: company.name, cuit: company.cuit },
+    ipAddress: req.ip,
+  });
+  res.json({ ok: true });
 });
 
 // Reporte para enviarle a la empresa: estado y deuda total de cada

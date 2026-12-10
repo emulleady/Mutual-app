@@ -16,6 +16,9 @@ import Cash from "./pages/Cash";
 import Roles from "./pages/Roles";
 import Pharmacy from "./pages/Pharmacy";
 import Sports from "./pages/Sports";
+import CompanyRequests from "./pages/CompanyRequests";
+import Portal from "./pages/Portal";
+import ChangePassword from "./pages/ChangePassword";
 import Layout from "./components/Layout";
 import { canView } from "./utils/permissions";
 
@@ -32,8 +35,13 @@ export default function App() {
   const [role, setRole] = useState<string | null>(localStorage.getItem("role"));
   const [permissions, setPermissions] = useState<string[]>(loadPermissions());
 
-  function handleLogin(t: string, userRole: string, userPermissions: string[]) {
+  const [mustChange, setMustChange] = useState<boolean>(localStorage.getItem("mustChange") === "1");
+
+  function handleLogin(t: string, userRole: string, userPermissions: string[], mustChangePassword: boolean) {
     localStorage.setItem("token", t);
+    if (mustChangePassword) localStorage.setItem("mustChange", "1");
+    else localStorage.removeItem("mustChange");
+    setMustChange(mustChangePassword);
     localStorage.setItem("role", userRole);
     localStorage.setItem("permissions", JSON.stringify(userPermissions));
     setToken(t);
@@ -45,6 +53,8 @@ export default function App() {
     localStorage.removeItem("token");
     localStorage.removeItem("role");
     localStorage.removeItem("permissions");
+    localStorage.removeItem("mustChange");
+    setMustChange(false);
     setToken(null);
     setRole(null);
     setPermissions([]);
@@ -52,6 +62,21 @@ export default function App() {
 
   if (!token) {
     return <Login onLogin={handleLogin} />;
+  }
+
+  // Clave temporal: antes de nada hay que elegir una propia.
+  if (mustChange) {
+    return (
+      <ChangePassword
+        onDone={() => { localStorage.removeItem("mustChange"); setMustChange(false); }}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  // Acceso de una empresa: solo ve su portal, nada de la aplicación interna.
+  if (role === "Empresa") {
+    return <Portal onLogout={handleLogout} />;
   }
 
   const isAdmin = role === "Administrador";
@@ -103,6 +128,7 @@ export default function App() {
         {canUsers && <Route path="/usuarios" element={<Users />} />}
         {canUsers && <Route path="/roles" element={<Roles />} />}
         {canCompanies && <Route path="/empresas" element={<Companies />} />}
+        {canCompanies && <Route path="/solicitudes" element={<CompanyRequests />} />}
         {canAudit && <Route path="/auditoria" element={<AuditLog />} />}
         {canAgreements && <Route path="/convenios" element={<Agreements />} />}
         {canInventory && <Route path="/inventario" element={<Inventory />} />}
