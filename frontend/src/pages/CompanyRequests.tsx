@@ -5,7 +5,7 @@ import { hasPermission } from "../utils/permissions";
 // Bandeja de la Mutual: altas y bajas que avisan las empresas desde su portal.
 // Marcar una solicitud como resuelta NO cambia el asociado: el alta o la baja
 // se hace en la ficha, como siempre; acá queda constancia y se le avisa a la empresa.
-export default function CompanyRequests() {
+function RequestsPanel() {
   const [status, setStatus] = useState<"pendiente" | "resuelta" | "rechazada" | "todas">("pendiente");
   const [list, setList] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -39,7 +39,7 @@ export default function CompanyRequests() {
   return (
     <div>
       <div className="page-header">
-        <h1>Solicitudes de empresas</h1>
+        <h2 style={{ margin: 0 }}>Altas y bajas</h2>
         <select value={status} onChange={(e) => setStatus(e.target.value as any)}>
           <option value="pendiente">Pendientes</option>
           <option value="resuelta">Resueltas</option>
@@ -91,6 +91,105 @@ export default function CompanyRequests() {
           {list.length === 0 && <tr><td colSpan={8}>No hay solicitudes</td></tr>}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+const money = (n: number) => `$ ${Number(n || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+// Comprobantes de depósito de la liquidación que cargan las empresas.
+// Confirmar NO asienta el cobro: eso se sigue haciendo en Cobranzas.
+function DepositsPanel() {
+  const [status, setStatus] = useState<"pendiente" | "confirmado" | "rechazado" | "todas">("pendiente");
+  const [list, setList] = useState<any[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<Record<number, string>>({});
+  const canManage = hasPermission("companies.manage");
+
+  function load() {
+    api.companyDeposits(status).then(setList).catch((e) => setError(e.message));
+  }
+  useEffect(load, [status]);
+
+  async function resolve(id: number, newStatus: "confirmado" | "rechazado") {
+    setError(null);
+    try {
+      await api.resolveCompanyDeposit(id, newStatus, notes[id] || "");
+      load();
+    } catch (e: any) {
+      setError(e.message || "No se pudo guardar");
+    }
+  }
+
+  return (
+    <div>
+      <div className="page-header">
+        <h2 style={{ margin: 0 }}>Comprobantes de depósito</h2>
+        <select value={status} onChange={(e) => setStatus(e.target.value as any)}>
+          <option value="pendiente">Pendientes</option>
+          <option value="confirmado">Confirmados</option>
+          <option value="rechazado">Rechazados</option>
+          <option value="todas">Todos</option>
+        </select>
+      </div>
+      <p className="note">
+        Comprobantes que suben las empresas por la liquidación. Descargalo, verificá el depósito y confirmalo; el cobro se asienta en Cobranzas.
+      </p>
+      {error && <div className="error-box">{error}</div>}
+      <table className="data-table">
+        <thead>
+          <tr><th>Enviado</th><th>Empresa</th><th>Liquidación</th><th>Importe</th><th>Observaciones</th><th>Archivo</th><th>Estado</th><th></th></tr>
+        </thead>
+        <tbody>
+          {list.map((d) => {
+            const [yy, mm] = d.month.split("-").map(Number);
+            return (
+              <tr key={d.id}>
+                <td>{new Date(d.createdAt).toLocaleDateString("es-AR")}</td>
+                <td>{d.company?.name}</td>
+                <td>{MONTHS[mm - 1]} {yy}</td>
+                <td>{d.amount ? money(d.amount) : "—"}</td>
+                <td style={{ maxWidth: 220 }}>{d.note || "—"}</td>
+                <td>
+                  <button className="small-button" onClick={() => api.downloadCompanyDeposit(d.id).catch((e: any) => setError(e.message))}>Descargar</button>
+                </td>
+                <td>{d.status === "pendiente" ? "Pendiente" : d.status === "confirmado" ? "Confirmado" : "Rechazado"}{d.resolutionNote ? ` — ${d.resolutionNote}` : ""}</td>
+                <td style={{ minWidth: 220 }}>
+                  {d.status === "pendiente" && canManage && (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      <input
+                        placeholder="Respuesta para la empresa (opcional)"
+                        value={notes[d.id] || ""}
+                        onChange={(e) => setNotes({ ...notes, [d.id]: e.target.value })}
+                      />
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button className="small-button" onClick={() => resolve(d.id, "confirmado")}>Confirmar</button>
+                        <button className="small-button" onClick={() => resolve(d.id, "rechazado")}>Rechazar</button>
+                      </div>
+                    </div>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+          {list.length === 0 && <tr><td colSpan={8}>No hay comprobantes</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function CompanyRequests() {
+  const [tab, setTab] = useState<"altas" | "depositos">("altas");
+  return (
+    <div>
+      <h1>Solicitudes de empresas</h1>
+      <div className="portal-tabs" style={{ marginBottom: 16 }}>
+        <button className={tab === "altas" ? "on" : ""} onClick={() => setTab("altas")}>Altas y bajas</button>
+        <button className={tab === "depositos" ? "on" : ""} onClick={() => setTab("depositos")}>Comprobantes de depósito</button>
+      </div>
+      {tab === "altas" ? <RequestsPanel /> : <DepositsPanel />}
     </div>
   );
 }

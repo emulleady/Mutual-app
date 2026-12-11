@@ -5,6 +5,7 @@ import { prisma } from "../../db";
 import { AuthenticatedRequest, requireAuth } from "../../middleware/auth";
 import { logAudit } from "../../middleware/audit";
 import { buildCompanyMonthlyLiquidacion } from "../companies/liquidacionMensual";
+import { generateOrdenCompraPdf } from "../loans/forms";
 
 // Portal de empresas. REGLAS (todas se verifican acá, en el servidor):
 //  - solo entra un usuario con rol "Empresa" asociado a una empresa;
@@ -221,5 +222,152 @@ router.post(
   res.status(201).json({ id: created.id });
   }
 );
+
+// ---------------- Órdenes de compra firmadas de los asociados de la empresa ----------------
+// Solo las firmadas, solo de asociados de LA empresa del usuario y solo de lectura.
+router.get("/orders", async (req: AuthenticatedRequest, res) => {
+  const month = String(req.query.month || "");
+  const where: any = {
+    signedAt: { not: null },
+    status: { notIn: ["cancelled", "rejected"] },
+    affiliate: { companyId: companyIdOf(req) },
+  };
+  if (month) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: "Mes inválido" });
+    const [y, m] = month.split("-").map(Number);
+    where.grantedAt = { gte: new Date(Date.UTC(y, m - 1, 1, 3)), lt: new Date(Date.UTC(y, m, 1, 3)) };
+  }
+  const list = await prisma.loan.findMany({
+    where,
+    orderBy: { grantedAt: "desc" },
+    take: 500,
+    select: {
+      id: true,
+      orderNumber: true,
+      grantedAt: true,
+      signedAt: true,
+      loanType: true,
+      amount: true,
+      installmentsCount: true,
+      installmentValue: true,
+      affiliate: { select: { lastName: true, firstName: true, dni: true } },
+    },
+  });
+  res.json(list);
+});
+
+// PDF de la orden firmada (la misma que queda en la Mutual).
+router.get("/orders/:id/pdf", async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: "Orden inválida" });
+  const loan = await prisma.loan.findFirst({
+    where: {
+      id,
+      signedAt: { not: null },
+      status: { notIn: ["cancelled", "rejected"] },
+      affiliate: { companyId: companyIdOf(req) },
+    },
+    include: {
+      affiliate: { include: { company: true } },
+      installments: { orderBy: { number: "asc" } },
+    },
+  });
+  if (!loan) return res.status(404).json({ error: "Orden no encontrada" });
+
+  let sealer: { name: string; role: string } | null = null;
+  if (loan.createdByUserId) {
+    const u = await prisma.user.findUnique({ where: { id: loan.createdByUserId }, include: { role: true } });
+    if (u) sealer = { name: u.fullName, role: u.role?.name || "" };
+  }
+  await logAudit({
+    userId: req.user!.id,
+    action: "create",
+    entityType: "portal_orden_pdf",
+    entityId: id,
+    ipAddress: req.ip,
+  });
+  generateOrdenCompraPdf(res, loan, loan.affiliate, sealer);
+});
+
+// ---------------- Comprobantes de depósito de la liquidación ----------------
+router.get("/deposits", async (req: AuthenticatedRequest, res) => {
+  const list = await prisma.companyDeposit.findMany({
+    where: { companyId: companyIdOf(req) },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: { id: true, month: true, amount: true, note: true, status: true, createdAt: true, resolvedAt: true, resolutionNote: true, attachmentName: true },
+  });
+  res.json(list);
+});
+
+router.post(
+  "/deposits",
+  (req, res, next) => {
+    upload.single("file")(req, res, (err: any) => {
+      if (err) {
+        return res.status(400).json({
+          error: err.code === "LIMIT_FILE_SIZE" ? "El archivo supera los 5 MB" : "No se pudo leer el archivo adjunto",
+        });
+      }
+      next();
+    });
+  },
+  async (req: AuthenticatedRequest, res) => {
+    const month = String(req.body?.month || "");
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ error: "Elegí el mes de la liquidación" });
+    let amount: number | null = null;
+    const rawAmount = String(req.body?.amount || "").trim();
+    if (rawAmount) {
+      // Acepta "1.234.567,89" y "1234567.89".
+      const n = Number(rawAmount.includes(",") ? rawAmount.replace(/\./g, "").replace(",", ".") : rawAmount);
+      if (!Number.isFinite(n) || n <= 0 || n > 1e12) return res.status(400).json({ error: "El importe no es válido" });
+      amount = Number(n.toFixed(2));
+    }
+    const note = String(req.body?.note || "").trim().slice(0, 500) || null;
+
+    const file = (req as any).file as Express.Multer.File | undefined;
+    if (!file) return res.status(400).json({ error: "Adjuntá el comprobante de depósito" });
+    const kind = detectAttachmentType(file.buffer);
+    if (!kind) return res.status(400).json({ error: "El comprobante debe ser un PDF o una foto (JPG o PNG)" });
+
+    const created = await prisma.companyDeposit.create({
+      data: {
+        companyId: companyIdOf(req),
+        month,
+        amount,
+        note,
+        uploadedByUserId: req.user!.id,
+        attachmentName: `comprobante-${month}.${kind.ext}`,
+        attachmentMime: kind.mime,
+        attachmentData: file.buffer,
+      },
+      select: { id: true },
+    });
+    await logAudit({
+      userId: req.user!.id,
+      action: "create",
+      entityType: "company_deposit",
+      entityId: created.id,
+      afterData: { month, amount },
+      ipAddress: req.ip,
+    });
+    res.status(201).json({ id: created.id });
+  }
+);
+
+// La empresa puede volver a bajar sus propios comprobantes.
+router.get("/deposits/:id/file", async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: "Comprobante inválido" });
+  const d = await prisma.companyDeposit.findFirst({
+    where: { id, companyId: companyIdOf(req) },
+    select: { attachmentName: true, attachmentMime: true, attachmentData: true },
+  });
+  if (!d) return res.status(404).json({ error: "Comprobante no encontrado" });
+  res.setHeader("Content-Type", d.attachmentMime);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Disposition", `attachment; filename="${d.attachmentName}"`);
+  res.send(Buffer.from(d.attachmentData));
+});
 
 export default router;

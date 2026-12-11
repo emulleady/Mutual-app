@@ -3,7 +3,7 @@ import { api } from "../api/client";
 
 // Portal de la empresa: solo lectura de sus asociados, descarga de la liquidación
 // y solicitudes de alta/baja (que la Mutual revisa). Todo se valida en el servidor.
-type Tab = "asociados" | "liquidacion" | "solicitudes";
+type Tab = "asociados" | "ordenes" | "liquidacion" | "solicitudes";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
@@ -39,10 +39,12 @@ export default function Portal({ onLogout }: { onLogout: () => void }) {
           <>
             <div className="portal-tabs">
               <button className={tab === "asociados" ? "on" : ""} onClick={() => setTab("asociados")}>Mis asociados</button>
+              <button className={tab === "ordenes" ? "on" : ""} onClick={() => setTab("ordenes")}>Órdenes de compra</button>
               <button className={tab === "liquidacion" ? "on" : ""} onClick={() => setTab("liquidacion")}>Liquidación mensual</button>
               <button className={tab === "solicitudes" ? "on" : ""} onClick={() => setTab("solicitudes")}>Altas y bajas</button>
             </div>
             {tab === "asociados" && <Affiliates />}
+            {tab === "ordenes" && <Orders />}
             {tab === "liquidacion" && <Liquidacion />}
             {tab === "solicitudes" && <Requests />}
           </>
@@ -152,6 +154,171 @@ function Affiliates() {
   );
 }
 
+const money = (n: number) => `$ ${Number(n || 0).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+// Órdenes de compra FIRMADAS de los asociados de la empresa (solo lectura).
+function Orders() {
+  const now = new Date();
+  const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
+  const [list, setList] = useState<any[]>([]);
+  const [q, setQ] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    setError(null);
+    setLoading(true);
+    api.portalOrders(month).then(setList).catch((e) => setError(e.message)).finally(() => setLoading(false));
+  }, [month]);
+
+  const filtered = useMemo(() => {
+    const tokens = fold(q.replace(/[,;]/g, " ")).split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return list;
+    return list.filter((o) => {
+      const hay = fold(`${o.affiliate.lastName} ${o.affiliate.firstName} ${o.affiliate.dni} ${o.orderNumber || ""} ${o.loanType || ""}`);
+      return tokens.every((t) => hay.includes(t));
+    });
+  }, [list, q]);
+
+  async function pdf(id: number) {
+    setError(null);
+    try {
+      await api.downloadPortalOrder(id);
+    } catch (e: any) {
+      setError(e.message || "No se pudo descargar");
+    }
+  }
+
+  return (
+    <div className="portal-card">
+      <h3 style={{ marginTop: 0 }}>Órdenes de compra firmadas</h3>
+      <p className="portal-note">
+        Órdenes de compra firmadas por sus trabajadores. Podés descargar cada una en PDF. Dejá el mes vacío para ver todas.
+      </p>
+      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center", marginBottom: 10 }}>
+        <input
+          placeholder="Buscar por nombre, DNI, N° de orden o comercio..."
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          style={{ flex: 1, minWidth: 240 }}
+        />
+        <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
+        <span className="portal-note">{loading ? "Cargando..." : `${filtered.length} orden(es)`}</span>
+      </div>
+      {error && <div className="error-box">{error}</div>}
+      <table className="data-table">
+        <thead>
+          <tr><th>Fecha</th><th>N° orden</th><th>Apellido y nombre</th><th>DNI</th><th>Comercio</th><th>Importe</th><th>Cuotas</th><th></th></tr>
+        </thead>
+        <tbody>
+          {filtered.map((o) => (
+            <tr key={o.id}>
+              <td>{new Date(o.grantedAt).toLocaleDateString("es-AR")}</td>
+              <td>{o.orderNumber || o.id}</td>
+              <td>{o.affiliate.lastName} {o.affiliate.firstName}</td>
+              <td>{o.affiliate.dni}</td>
+              <td>{o.loanType || "—"}</td>
+              <td>{money(o.amount)}</td>
+              <td>{o.installmentsCount} x {money(o.installmentValue)}</td>
+              <td><button className="small-button" onClick={() => pdf(o.id)}>Descargar PDF</button></td>
+            </tr>
+          ))}
+          {filtered.length === 0 && !loading && <tr><td colSpan={8}>No hay órdenes firmadas para mostrar</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// Comprobante del depósito de la liquidación (PDF o foto). La Mutual lo revisa.
+function Deposits() {
+  const now = new Date();
+  const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [fileKey, setFileKey] = useState(0);
+  const [list, setList] = useState<any[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = () => api.portalDeposits().then(setList).catch(() => {});
+  useEffect(() => { load(); }, []);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setOk(null);
+    if (!file) {
+      setError("Adjuntá el comprobante de depósito");
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.portalCreateDeposit({ month, amount: amount.trim(), note: note.trim() }, file);
+      setAmount("");
+      setNote("");
+      setFile(null);
+      setFileKey((k) => k + 1);
+      setOk("Comprobante enviado. La Mutual lo va a revisar.");
+      load();
+    } catch (err: any) {
+      setError(err.message || "No se pudo enviar el comprobante");
+    }
+    setSaving(false);
+  }
+
+  const statusText: Record<string, string> = { pendiente: "Pendiente de revisión", confirmado: "Confirmado", rechazado: "Rechazado" };
+
+  return (
+    <>
+      <div className="portal-card">
+        <h3 style={{ marginTop: 0 }}>Comprobante de depósito</h3>
+        <p className="portal-note">Cargá el comprobante del depósito o transferencia que hicieron por la liquidación (PDF o foto, hasta 5 MB).</p>
+        <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 520 }}>
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span className="portal-note" style={{ margin: 0 }}>Liquidación del mes</span>
+            <input type="month" value={month} onChange={(e) => setMonth(e.target.value)} required />
+          </label>
+          <input placeholder="Importe depositado (opcional)" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <label style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <span className="portal-note" style={{ margin: 0 }}>Comprobante</span>
+            <input key={fileKey} type="file" accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFile(e.target.files?.[0] || null)} required />
+          </label>
+          <textarea placeholder="Observaciones (opcional)" value={note} maxLength={500} rows={2} onChange={(e) => setNote(e.target.value)} />
+          {error && <div className="error-box">{error}</div>}
+          {ok && <div className="portal-ok">{ok}</div>}
+          <div><button type="submit" disabled={saving}>{saving ? "Enviando..." : "Enviar comprobante"}</button></div>
+        </form>
+      </div>
+
+      <div className="portal-card">
+        <h3 style={{ marginTop: 0 }}>Mis comprobantes</h3>
+        <table className="data-table">
+          <thead><tr><th>Enviado</th><th>Liquidación</th><th>Importe</th><th>Estado</th><th>Respuesta de la Mutual</th><th></th></tr></thead>
+          <tbody>
+            {list.map((d) => {
+              const [yy, mm] = d.month.split("-").map(Number);
+              return (
+                <tr key={d.id}>
+                  <td>{new Date(d.createdAt).toLocaleDateString("es-AR")}</td>
+                  <td>{MONTHS[mm - 1]} {yy}</td>
+                  <td>{d.amount ? money(d.amount) : "—"}</td>
+                  <td>{statusText[d.status] || d.status}</td>
+                  <td>{d.resolutionNote || "—"}</td>
+                  <td><button className="small-button" onClick={() => api.downloadPortalDeposit(d.id).catch((e: any) => setError(e.message))}>Ver archivo</button></td>
+                </tr>
+              );
+            })}
+            {list.length === 0 && <tr><td colSpan={6}>Todavía no cargaste comprobantes</td></tr>}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
 function Liquidacion() {
   const now = new Date();
   const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`);
@@ -171,6 +338,7 @@ function Liquidacion() {
 
   const [y, m] = month.split("-").map(Number);
   return (
+    <>
     <div className="portal-card">
       <h3 style={{ marginTop: 0 }}>Liquidación mensual</h3>
       <p className="portal-note">
@@ -184,6 +352,8 @@ function Liquidacion() {
       </div>
       {error && <div className="error-box" style={{ marginTop: 10 }}>{error}</div>}
     </div>
+    <Deposits />
+    </>
   );
 }
 

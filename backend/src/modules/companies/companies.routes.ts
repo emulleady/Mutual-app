@@ -311,16 +311,18 @@ router.post("/:id/delete", async (req: AuthenticatedRequest, res) => {
     return res.status(400).json({ error: "El nombre escrito no coincide con el de la empresa" });
   }
 
-  const [affiliates, periods, payments] = await Promise.all([
+  const [affiliates, periods, payments, deposits] = await Promise.all([
     prisma.affiliate.count({ where: { companyId: id } }),
     prisma.affiliateMembershipPeriod.count({ where: { companyId: id } }),
     prisma.companyPayment.count({ where: { companyId: id } }),
+    prisma.companyDeposit.count({ where: { companyId: id } }),
   ]);
-  if (affiliates > 0 || periods > 0 || payments > 0) {
+  if (affiliates > 0 || periods > 0 || payments > 0 || deposits > 0) {
     const parts: string[] = [];
     if (affiliates > 0) parts.push(`${affiliates} asociado(s) (activos o dados de baja)`);
     if (periods > 0) parts.push(`${periods} período(s) de afiliación`);
     if (payments > 0) parts.push(`${payments} pago(s) registrado(s)`);
+    if (deposits > 0) parts.push(`${deposits} comprobante(s) de depósito`);
     return res.status(400).json({
       error: `No se puede eliminar: tiene ${parts.join(", ")}. Desactivala en su lugar, o pasá los asociados a otra empresa.`,
     });

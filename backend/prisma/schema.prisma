@@ -109,6 +109,7 @@ model Company {
   payments    CompanyPayment[]
   portalUsers User[]
   requests    CompanyRequest[]
+  deposits    CompanyDeposit[]
 
   @@map("companies")
 }
@@ -138,6 +139,30 @@ model CompanyRequest {
 
   @@index([companyId, status])
   @@map("company_requests")
+}
+
+// Comprobante de depósito de la liquidación que sube la empresa desde su portal.
+// No registra el cobro por sí solo: la Mutual lo revisa, lo confirma y lo asienta en Cobranzas.
+model CompanyDeposit {
+  id               Int       @id @default(autoincrement())
+  companyId        Int
+  month            String    // AAAA-MM de la liquidación que se pagó
+  amount           Float?    // importe depositado (opcional, lo informa la empresa)
+  note             String?
+  status           String    @default("pendiente") // pendiente | confirmado | rechazado
+  attachmentName   String
+  attachmentMime   String
+  attachmentData   Bytes
+  uploadedByUserId Int
+  createdAt        DateTime  @default(now())
+  resolvedByUserId Int?
+  resolvedAt       DateTime?
+  resolutionNote   String?
+  company          Company   @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, month])
+  @@index([status])
+  @@map("company_deposits")
 }
 
 model Affiliate {

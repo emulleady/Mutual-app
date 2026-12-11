@@ -102,6 +102,20 @@ export const api = {
     if (file) fd.append("file", file);
     return sendForm("/portal/requests", fd);
   },
+  portalOrders: (month: string) => request(`/portal/orders${month ? `?month=${month}` : ""}`),
+  downloadPortalOrder: (id: number) => downloadFile(`/portal/orders/${id}/pdf`, "orden-de-compra.pdf"),
+  portalDeposits: () => request("/portal/deposits"),
+  portalCreateDeposit: (data: Record<string, string>, file: File) => {
+    const fd = new FormData();
+    Object.entries(data).forEach(([k, v]) => fd.append(k, v));
+    fd.append("file", file);
+    return sendForm("/portal/deposits", fd);
+  },
+  downloadPortalDeposit: (id: number) => downloadFile(`/portal/deposits/${id}/file`, "comprobante.pdf"),
+  companyDeposits: (status: string) => request(`/company-requests/deposits?status=${status}`),
+  downloadCompanyDeposit: (id: number) => downloadFile(`/company-requests/deposits/${id}/file`, "comprobante.pdf"),
+  resolveCompanyDeposit: (id: number, status: string, note: string) =>
+    request(`/company-requests/deposits/${id}`, { method: "PUT", body: JSON.stringify({ status, note }) }),
   downloadRequestAttachment: (id: number) =>
     downloadFile(`/company-requests/${id}/attachment`, "formulario-baja.pdf"),
   // Acceso de una empresa al portal (lo administra la Mutual)
