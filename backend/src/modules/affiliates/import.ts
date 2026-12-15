@@ -203,8 +203,13 @@ export async function importAffiliatesFromExcel(
   // la base repetidas veces por el mismo nombre.
   const companyCache = new Map<string, number>();
 
+  // Si en la columna EMPRESA viene un tipo de socio (Participante, Adherente...), no es
+  // una empresa: no se crea como tal.
+  const NOT_COMPANIES = ["participante", "adherente", "activo", "honorario", "no socio", "socio deportivo", "titular"];
+  const plain = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+
   async function resolveCompanyId(name: string | undefined): Promise<number | undefined> {
-    if (!name) return undefined;
+    if (!name || NOT_COMPANIES.includes(plain(name))) return undefined;
     const key = name.trim().toLowerCase();
     if (companyCache.has(key)) return companyCache.get(key);
 
