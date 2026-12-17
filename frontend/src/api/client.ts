@@ -116,6 +116,24 @@ export const api = {
   downloadCompanyDeposit: (id: number) => downloadFile(`/company-requests/deposits/${id}/file`, "comprobante.pdf"),
   resolveCompanyDeposit: (id: number, status: string, note: string) =>
     request(`/company-requests/deposits/${id}`, { method: "PUT", body: JSON.stringify({ status, note }) }),
+  companyDocuments: (companyId: number) => request(`/company-documents/company/${companyId}`),
+  uploadCompanyDocument: (companyId: number, data: Record<string, string>, file: File) => {
+    const fd = new FormData();
+    Object.entries(data).forEach(([k, v]) => fd.append(k, v));
+    fd.append("file", file);
+    return sendForm(`/company-documents/company/${companyId}`, fd);
+  },
+  downloadCompanyDocument: (id: number, fileName: string) => downloadFile(`/company-documents/${id}/file`, fileName),
+  deleteCompanyDocument: (id: number) => request(`/company-documents/${id}`, { method: "DELETE" }),
+  receivedDocuments: (status: string) => request(`/company-documents/received?status=${status}`),
+  portalDocuments: () => request("/portal/documents"),
+  portalUploadDocument: (data: Record<string, string>, file: File) => {
+    const fd = new FormData();
+    Object.entries(data).forEach(([k, v]) => fd.append(k, v));
+    fd.append("file", file);
+    return sendForm("/portal/documents", fd);
+  },
+  downloadPortalDocument: (id: number, fileName: string) => downloadFile(`/portal/documents/${id}/file`, fileName),
   downloadRequestAttachment: (id: number) =>
     downloadFile(`/company-requests/${id}/attachment`, "formulario-baja.pdf"),
   // Acceso de una empresa al portal (lo administra la Mutual)

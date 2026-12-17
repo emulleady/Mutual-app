@@ -10,6 +10,7 @@ import servicesRoutes from "./modules/services/services.routes";
 import { ensurePermissionsExist, ensureCompanyRole } from "./modules/users/permissionCatalog";
 import portalRoutes from "./modules/portal/portal.routes";
 import companyRequestsRoutes from "./modules/portal/companyRequests.routes";
+import companyDocumentsRoutes from "./modules/portal/companyDocuments.routes";
 import usersRoutes from "./modules/users/users.routes";
 import companiesRoutes from "./modules/companies/companies.routes";
 import auditRoutes from "./modules/audit/audit.routes";
@@ -44,6 +45,7 @@ app.use("/api/finance", financeRoutes);
 app.use("/api/pharmacy", pharmacyRoutes);
 app.use("/api/portal", portalRoutes);
 app.use("/api/company-requests", companyRequestsRoutes);
+app.use("/api/company-documents", companyDocumentsRoutes);
 
 app.get("/api/health", (_req, res) => res.json({ status: "ok" }));
 

@@ -180,16 +180,68 @@ function DepositsPanel() {
   );
 }
 
+// Archivos que las empresas le devuelven a la Mutual desde su portal.
+function ReceivedDocsPanel() {
+  const [status, setStatus] = useState<"nuevos" | "todos">("nuevos");
+  const [list, setList] = useState<any[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  function load() {
+    api.receivedDocuments(status).then(setList).catch((e) => setError(e.message));
+  }
+  useEffect(load, [status]);
+
+  async function download(d: any) {
+    setError(null);
+    try {
+      await api.downloadCompanyDocument(d.id, d.fileName);
+      load();
+    } catch (e: any) {
+      setError(e.message || "No se pudo descargar");
+    }
+  }
+
+  return (
+    <div>
+      <div className="page-header">
+        <h2 style={{ margin: 0 }}>Documentos recibidos</h2>
+        <select value={status} onChange={(e) => setStatus(e.target.value as any)}>
+          <option value="nuevos">Sin descargar</option>
+          <option value="todos">Todos</option>
+        </select>
+      </div>
+      <p className="note">Archivos que las empresas envían desde su portal. Para mandarle un archivo a una empresa, entrá a su ficha en Empresas.</p>
+      {error && <div className="error-box">{error}</div>}
+      <table className="data-table">
+        <thead><tr><th>Enviado</th><th>Empresa</th><th>Título</th><th>Archivo</th><th></th></tr></thead>
+        <tbody>
+          {list.map((d) => (
+            <tr key={d.id}>
+              <td>{new Date(d.createdAt).toLocaleDateString("es-AR")}</td>
+              <td>{d.company?.name}</td>
+              <td><strong>{d.title}</strong>{d.note && <div className="note">{d.note}</div>}</td>
+              <td>{d.fileName}</td>
+              <td><button className="small-button" onClick={() => download(d)}>Descargar</button></td>
+            </tr>
+          ))}
+          {list.length === 0 && <tr><td colSpan={5}>No hay documentos</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function CompanyRequests() {
-  const [tab, setTab] = useState<"altas" | "depositos">("altas");
+  const [tab, setTab] = useState<"altas" | "depositos" | "documentos">("altas");
   return (
     <div>
       <h1>Solicitudes de empresas</h1>
       <div className="portal-tabs" style={{ marginBottom: 16 }}>
         <button className={tab === "altas" ? "on" : ""} onClick={() => setTab("altas")}>Altas y bajas</button>
         <button className={tab === "depositos" ? "on" : ""} onClick={() => setTab("depositos")}>Comprobantes de depósito</button>
+        <button className={tab === "documentos" ? "on" : ""} onClick={() => setTab("documentos")}>Documentos recibidos</button>
       </div>
-      {tab === "altas" ? <RequestsPanel /> : <DepositsPanel />}
+      {tab === "altas" ? <RequestsPanel /> : tab === "depositos" ? <DepositsPanel /> : <ReceivedDocsPanel />}
     </div>
   );
 }

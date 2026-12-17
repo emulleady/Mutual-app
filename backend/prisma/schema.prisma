@@ -110,6 +110,7 @@ model Company {
   portalUsers User[]
   requests    CompanyRequest[]
   deposits    CompanyDeposit[]
+  documents   CompanyDocument[]
 
   @@map("companies")
 }
@@ -163,6 +164,28 @@ model CompanyDeposit {
   @@index([companyId, month])
   @@index([status])
   @@map("company_deposits")
+}
+
+// Archivos que se intercambian la Mutual y cada empresa (formularios, órdenes para firmar,
+// avisos, y lo que la empresa devuelve firmado). Se guardan en la base: el disco de Render
+// no es permanente.
+model CompanyDocument {
+  id               Int       @id @default(autoincrement())
+  companyId        Int
+  direction        String    // "mutual" (lo sube la Mutual) | "empresa" (lo sube la empresa)
+  title            String
+  note             String?
+  fileName         String
+  mime             String
+  size             Int
+  data             Bytes
+  uploadedByUserId Int
+  createdAt        DateTime  @default(now())
+  downloadedAt     DateTime? // primera descarga por la otra parte
+  company          Company   @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, direction])
+  @@map("company_documents")
 }
 
 model Affiliate {

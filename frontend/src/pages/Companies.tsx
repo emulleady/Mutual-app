@@ -1,6 +1,7 @@
 import { can } from "../utils/permissions";
 import { useEffect, useState } from "react";
 import PortalAccess from "../components/PortalAccess";
+import CompanyDocuments from "../components/CompanyDocuments";
 import { hasPermission } from "../utils/permissions";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -150,6 +151,7 @@ export default function Companies() {
         </dl>
 
         {hasPermission("users.manage") && <PortalAccess companyId={selected.id} companyActive={selected.active} />}
+        <CompanyDocuments companyId={selected.id} canManage={canManage} />
 
         <h3>Asociados activos en esta empresa ({selected.affiliates.length})</h3>
         <table className="data-table">

@@ -145,7 +145,8 @@ export default function AffiliateProfile() {
   async function handleDownloadLiquidacion() {
     const obraSocial = Number(window.prompt("Monto adeudado de Obra Social (dejar 0 si no aplica)", "0")) || 0;
     const cuotaMutual = Number(window.prompt("Monto de Cuota Mutual adeudada (dejar 0 si no aplica)", "0")) || 0;
-    const sueldoBruto = Number(window.prompt("Monto de 1% Sueldo Bruto adeudado (dejar 0 si no aplica)", "0")) || 0;
+    // El sueldo bruto lo completa la empresa en la planilla y el 1% se calcula solo.
+    const sueldoBruto = 0;
     await api.downloadLiquidacion(
       affiliate.id,
       `${affiliate.lastName}-${affiliate.firstName}`,

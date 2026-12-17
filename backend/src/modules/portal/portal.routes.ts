@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import multer from "multer";
+import { DOC_MAX_BYTES, DOC_TYPES_HELP, detectDocType, safeFileName } from "./documentFiles";
 import { prisma } from "../../db";
 import { AuthenticatedRequest, requireAuth } from "../../middleware/auth";
 import { logAudit } from "../../middleware/audit";
@@ -368,6 +369,79 @@ router.get("/deposits/:id/file", async (req: AuthenticatedRequest, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Disposition", `attachment; filename="${d.attachmentName}"`);
   res.send(Buffer.from(d.attachmentData));
+});
+
+// ---------------- Documentos que intercambia la empresa con la Mutual ----------------
+const docUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: DOC_MAX_BYTES, files: 1 } });
+
+router.get("/documents", async (req: AuthenticatedRequest, res) => {
+  const list = await prisma.companyDocument.findMany({
+    where: { companyId: companyIdOf(req) },
+    orderBy: { createdAt: "desc" },
+    take: 300,
+    select: { id: true, direction: true, title: true, note: true, fileName: true, size: true, createdAt: true, downloadedAt: true },
+  });
+  res.json(list);
+});
+
+// La empresa devuelve un archivo (por ejemplo la orden o el formulario firmado).
+router.post(
+  "/documents",
+  (req, res, next) => {
+    docUpload.single("file")(req, res, (err: any) => {
+      if (err) {
+        return res.status(400).json({
+          error: err.code === "LIMIT_FILE_SIZE" ? "El archivo supera los 10 MB" : "No se pudo leer el archivo",
+        });
+      }
+      next();
+    });
+  },
+  async (req: AuthenticatedRequest, res) => {
+    const file = (req as any).file as Express.Multer.File | undefined;
+    if (!file) return res.status(400).json({ error: "Elegí el archivo a enviar" });
+    const kind = detectDocType(file.buffer, file.originalname || "");
+    if (!kind) return res.status(400).json({ error: `Formato no permitido. Usá ${DOC_TYPES_HELP}` });
+    const title = String(req.body?.title || "").trim().slice(0, 120) || file.originalname.replace(/\.[^.]*$/, "").slice(0, 120);
+    const note = String(req.body?.note || "").trim().slice(0, 500) || null;
+    const created = await prisma.companyDocument.create({
+      data: {
+        companyId: companyIdOf(req),
+        direction: "empresa",
+        title,
+        note,
+        fileName: safeFileName(file.originalname || "archivo", kind.ext),
+        mime: kind.mime,
+        size: file.size,
+        data: file.buffer,
+        uploadedByUserId: req.user!.id,
+      },
+      select: { id: true },
+    });
+    await logAudit({
+      userId: req.user!.id,
+      action: "create",
+      entityType: "company_document",
+      entityId: created.id,
+      afterData: { title, direction: "empresa" },
+      ipAddress: req.ip,
+    });
+    res.status(201).json({ id: created.id });
+  }
+);
+
+router.get("/documents/:id/file", async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: "Documento inválido" });
+  const d = await prisma.companyDocument.findFirst({ where: { id, companyId: companyIdOf(req) } });
+  if (!d) return res.status(404).json({ error: "Documento no encontrado" });
+  if (d.direction === "mutual" && !d.downloadedAt) {
+    await prisma.companyDocument.update({ where: { id }, data: { downloadedAt: new Date() }, select: { id: true } });
+  }
+  res.setHeader("Content-Type", d.mime);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Content-Disposition", `attachment; filename="${d.fileName}"`);
+  res.send(Buffer.from(d.data));
 });
 
 export default router;

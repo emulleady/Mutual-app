@@ -3,7 +3,7 @@ import { api } from "../api/client";
 
 // Portal de la empresa: solo lectura de sus asociados, descarga de la liquidación
 // y solicitudes de alta/baja (que la Mutual revisa). Todo se valida en el servidor.
-type Tab = "asociados" | "ordenes" | "liquidacion" | "solicitudes";
+type Tab = "asociados" | "ordenes" | "liquidacion" | "solicitudes" | "documentos";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
@@ -15,6 +15,10 @@ export default function Portal({ onLogout }: { onLogout: () => void }) {
   const [me, setMe] = useState<any | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("asociados");
+  const [newDocs, setNewDocs] = useState(0);
+  const refreshDocs = () =>
+    api.portalDocuments().then((l: any[]) => setNewDocs(l.filter((d) => d.direction === "mutual" && !d.downloadedAt).length)).catch(() => {});
+  useEffect(() => { refreshDocs(); }, []);
 
   useEffect(() => {
     api.portalMe().then(setMe).catch((e) => setError(e.message || "No se pudo cargar el portal"));
@@ -42,11 +46,13 @@ export default function Portal({ onLogout }: { onLogout: () => void }) {
               <button className={tab === "ordenes" ? "on" : ""} onClick={() => setTab("ordenes")}>Órdenes de compra</button>
               <button className={tab === "liquidacion" ? "on" : ""} onClick={() => setTab("liquidacion")}>Liquidación mensual</button>
               <button className={tab === "solicitudes" ? "on" : ""} onClick={() => setTab("solicitudes")}>Altas y bajas</button>
+              <button className={tab === "documentos" ? "on" : ""} onClick={() => setTab("documentos")}>Documentos{newDocs > 0 ? ` (${newDocs})` : ""}</button>
             </div>
             {tab === "asociados" && <Affiliates />}
             {tab === "ordenes" && <Orders />}
             {tab === "liquidacion" && <Liquidacion />}
             {tab === "solicitudes" && <Requests />}
+            {tab === "documentos" && <Documents onChanged={refreshDocs} />}
           </>
         )}
       </div>
@@ -314,6 +320,114 @@ function Deposits() {
             {list.length === 0 && <tr><td colSpan={6}>Todavía no cargaste comprobantes</td></tr>}
           </tbody>
         </table>
+      </div>
+    </>
+  );
+}
+
+const fmtSize = (n: number) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// Archivos que la Mutual le manda a la empresa, y lo que la empresa le devuelve (firmado, etc.).
+function Documents({ onChanged }: { onChanged: () => void }) {
+  const [list, setList] = useState<any[]>([]);
+  const [title, setTitle] = useState("");
+  const [note, setNote] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [fileKey, setFileKey] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => api.portalDocuments().then(setList).catch((e) => setError(e.message));
+  useEffect(() => { load(); }, []);
+
+  async function download(d: any) {
+    setError(null);
+    try {
+      await api.downloadPortalDocument(d.id, d.fileName);
+      load();
+      onChanged();
+    } catch (e: any) {
+      setError(e.message || "No se pudo descargar");
+    }
+  }
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    if (!file) return;
+    setBusy(true);
+    setError(null);
+    setOk(null);
+    try {
+      await api.portalUploadDocument({ title: title.trim(), note: note.trim() }, file);
+      setTitle("");
+      setNote("");
+      setFile(null);
+      setFileKey((k) => k + 1);
+      setOk("Archivo enviado a la Mutual.");
+      load();
+    } catch (err: any) {
+      setError(err.message || "No se pudo enviar el archivo");
+    }
+    setBusy(false);
+  }
+
+  const fromMutual = list.filter((d) => d.direction === "mutual");
+  const fromUs = list.filter((d) => d.direction === "empresa");
+
+  return (
+    <>
+      <div className="portal-card">
+        <h3 style={{ marginTop: 0 }}>Documentos de la Mutual</h3>
+        <p className="portal-note">Formularios y archivos que la Mutual te envía. Descargalos, completalos o firmalos y devolvelos desde acá abajo.</p>
+        {error && <div className="error-box">{error}</div>}
+        <table className="data-table">
+          <thead><tr><th>Fecha</th><th>Título</th><th>Archivo</th><th></th></tr></thead>
+          <tbody>
+            {fromMutual.map((d) => (
+              <tr key={d.id}>
+                <td>{new Date(d.createdAt).toLocaleDateString("es-AR")}</td>
+                <td>
+                  <strong>{d.title}</strong> {!d.downloadedAt && <span className="portal-ok" style={{ padding: "1px 6px" }}>Nuevo</span>}
+                  {d.note && <div className="portal-note" style={{ margin: 0 }}>{d.note}</div>}
+                </td>
+                <td>{d.fileName} · {fmtSize(d.size)}</td>
+                <td><button className="small-button" onClick={() => download(d)}>Descargar</button></td>
+              </tr>
+            ))}
+            {fromMutual.length === 0 && <tr><td colSpan={4}>La Mutual todavía no te envió documentos</td></tr>}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="portal-card">
+        <h3 style={{ marginTop: 0 }}>Enviar un archivo a la Mutual</h3>
+        <p className="portal-note">Por ejemplo, el formulario o la orden firmada. PDF, foto, Word o Excel, hasta 10 MB.</p>
+        <form onSubmit={send} style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 520 }}>
+          <input placeholder="Título (por ejemplo: Formulario de alta firmado)" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />
+          <input key={fileKey} type="file" accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx" onChange={(e) => setFile(e.target.files?.[0] || null)} required />
+          <input placeholder="Mensaje (opcional)" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
+          {ok && <div className="portal-ok">{ok}</div>}
+          <div><button type="submit" disabled={busy || !file}>{busy ? "Enviando..." : "Enviar a la Mutual"}</button></div>
+        </form>
+        {fromUs.length > 0 && (
+          <>
+            <h4 style={{ marginBottom: 6 }}>Enviados por ustedes</h4>
+            <table className="data-table">
+              <thead><tr><th>Fecha</th><th>Título</th><th>Archivo</th><th>Estado</th></tr></thead>
+              <tbody>
+                {fromUs.map((d) => (
+                  <tr key={d.id}>
+                    <td>{new Date(d.createdAt).toLocaleDateString("es-AR")}</td>
+                    <td>{d.title}</td>
+                    <td>{d.fileName} · {fmtSize(d.size)}</td>
+                    <td>{d.downloadedAt ? "Recibido por la Mutual" : "Enviado"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
       </div>
     </>
   );

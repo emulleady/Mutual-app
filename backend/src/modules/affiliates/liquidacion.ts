@@ -16,7 +16,7 @@ const MUTED = "FFB9D2E8";
 
 const MONEY_FORMAT = '"$" #,##0.00';
 const DATE_FORMAT = "dd/mm/yyyy";
-const LAST_COL = 10; // A..J
+const LAST_COL = 12; // A..L (J = SUELDO BRUTO, K = 1%, L = TOTAL A DESCONTAR FINAL)
 const AR_OFFSET_MS = 3 * 3600 * 1000;
 
 const fill = (argb: string): ExcelJS.Fill => ({ type: "pattern", pattern: "solid", fgColor: { argb } });
@@ -78,7 +78,7 @@ export async function buildLiquidacionWorkbook(
 
   ws.columns = [
     { width: 14 }, { width: 16 }, { width: 11 }, { width: 14 }, { width: 15 },
-    { width: 16 }, { width: 20 }, { width: 16 }, { width: 16 }, { width: 20 },
+    { width: 16 }, { width: 20 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 18 }, { width: 24 },
   ];
 
   // Banda de encabezado (filas 1 a 4) sobre fondo azul.
@@ -117,7 +117,7 @@ export async function buildLiquidacionWorkbook(
   const info: [number, number, string, string][] = [
     [1, 2, "ASOCIADO", fullName],
     [5, 6, "D.N.I.", String(affiliate.dni)],
-    [8, 9, "EMITIDO", new Date().toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })],
+    [9, 10, "EMITIDO", new Date().toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })],
   ];
   for (const [labelCol, valueCol, label, value] of info) {
     const l = ws.getCell(7, labelCol);
@@ -133,7 +133,7 @@ export async function buildLiquidacionWorkbook(
   // Encabezado de la tabla (fila 8).
   const headers = [
     "FECHA", "N.º DE ORDEN", "CUOTAS", "CUOTAS PAGAS", "CUOTAS IMPAGAS",
-    "MONTO CUOTAS", "TOTAL DEUDA ORDENES", "OBRA SOCIAL", "CUOTA MUTUAL", "1% SUELDO BRUTO",
+    "MONTO CUOTAS", "TOTAL DEUDA ORDENES", "OBRA SOCIAL", "CUOTA MUTUAL", "SUELDO BRUTO", "1% SUELDO BRUTO", "TOTAL A DESCONTAR FINAL",
   ];
   const headerRow = ws.getRow(8);
   headerRow.height = 30;
@@ -141,7 +141,7 @@ export async function buildLiquidacionWorkbook(
     const cell = headerRow.getCell(i + 1);
     cell.value = text;
     cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: WHITE } };
-    cell.fill = fill(NAVY_SOFT);
+    cell.fill = fill(i === LAST_COL - 1 ? ORANGE : NAVY_SOFT);
     cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
     cell.border = { bottom: { style: "medium", color: { argb: ORANGE } } };
   });
@@ -149,19 +149,25 @@ export async function buildLiquidacionWorkbook(
   // Filas de datos (una por orden con saldo), filas alternadas.
   const firstDataRow = 9;
   const dataRows = rows.length > 0 ? rows : [null];
+  const lastDataRow = firstDataRow + dataRows.length - 1;
   let totalMontoCuotas = 0;
   let totalDeudaOrdenes = 0;
+  dataRows.forEach((r) => {
+    if (r) {
+      totalMontoCuotas += r.montoCuotas;
+      totalDeudaOrdenes += Number((r.montoCuotas * (r.cuotas - r.cuotasPagas)).toFixed(2));
+    }
+  });
+  const pct = extras.sueldoBruto > 0 ? Number((extras.sueldoBruto * 0.01).toFixed(2)) : 0;
+  const finalPerson = Number((totalDeudaOrdenes + extras.obraSocial + extras.cuotaMutual + pct).toFixed(2));
+
   let row = firstDataRow;
   dataRows.forEach((r, idx) => {
     const impagas = r ? r.cuotas - r.cuotasPagas : 0;
     const totalOrden = r ? Number((r.montoCuotas * impagas).toFixed(2)) : 0;
-    if (r) {
-      totalMontoCuotas += r.montoCuotas;
-      totalDeudaOrdenes += totalOrden;
-    }
     const wsRow = ws.getRow(row);
     wsRow.height = 18;
-    const values: (string | number | Date | null | { formula: string; result: number })[] = [
+    const values: (string | number | Date | null | { formula: string; result: any })[] = [
       r ? r.fecha : null,
       r ? r.orden : null,
       r ? r.cuotas : 0,
@@ -171,14 +177,20 @@ export async function buildLiquidacionWorkbook(
       { formula: `F${row}*E${row}`, result: totalOrden },
       idx === 0 ? extras.obraSocial : 0,
       idx === 0 ? extras.cuotaMutual : 0,
-      idx === 0 ? extras.sueldoBruto : 0,
+      // SUELDO BRUTO: lo completa la empresa (se puede dejar vacío).
+      idx === 0 && extras.sueldoBruto > 0 ? extras.sueldoBruto : null,
+      idx === 0 ? { formula: `IF(J${row}="","",ROUND(J${row}*0.01,2))`, result: extras.sueldoBruto > 0 ? pct : "" } : null,
+      // Total final: deuda de órdenes + obra social + cuota mutual + 1% del sueldo.
+      idx === 0
+        ? { formula: `SUM(G${firstDataRow}:G${lastDataRow})+SUM(H${firstDataRow}:H${lastDataRow})+SUM(I${firstDataRow}:I${lastDataRow})+N(K${row})`, result: finalPerson }
+        : null,
     ];
     const band = idx % 2 === 0 ? WHITE : SKY_SOFT;
     values.forEach((value, i) => {
       const cell = wsRow.getCell(i + 1);
       cell.value = value as ExcelJS.CellValue;
-      cell.fill = fill(i === 6 ? ORANGE_SOFT : band);
-      cell.font = { name: "Calibri", size: 10, color: { argb: INK }, bold: i === 6 };
+      cell.fill = fill(i === 6 ? ORANGE_SOFT : i === 11 && idx === 0 ? ORANGE_SOFT : i === 9 ? "FFFFF9E5" : band);
+      cell.font = { name: "Calibri", size: 10, color: { argb: INK }, bold: i === 6 || i === 11 };
       cell.border = { bottom: thin("FFD5E1EC") };
       if (i === 0) {
         cell.numFmt = DATE_FORMAT;
@@ -192,7 +204,6 @@ export async function buildLiquidacionWorkbook(
     });
     row++;
   });
-  const lastDataRow = row - 1;
 
   // Totales por columna (azul).
   row++;
@@ -204,34 +215,35 @@ export async function buildLiquidacionWorkbook(
   label.value = "TOTALES";
   label.font = { name: "Calibri", size: 12, bold: true, color: { argb: WHITE } };
   label.alignment = { horizontal: "right", vertical: "middle", indent: 1 };
-  const cached: Record<number, number> = {
+  const cached: Record<number, number | string> = {
     6: Number(totalMontoCuotas.toFixed(2)),
     7: Number(totalDeudaOrdenes.toFixed(2)),
     8: extras.obraSocial,
     9: extras.cuotaMutual,
-    10: extras.sueldoBruto,
+    10: extras.sueldoBruto > 0 ? extras.sueldoBruto : 0,
+    11: pct,
+    12: finalPerson,
   };
-  for (const col of [6, 7, 8, 9, 10]) {
+  for (const col of [6, 7, 8, 9, 10, 11, 12]) {
     const letter = ws.getColumn(col).letter;
     const c = ws.getCell(totalRow, col);
-    c.value = { formula: `SUM(${letter}${firstDataRow}:${letter}${lastDataRow})`, result: cached[col] };
+    c.value = { formula: `SUM(${letter}${firstDataRow}:${letter}${lastDataRow})`, result: cached[col] as number };
     c.numFmt = MONEY_FORMAT;
     c.font = { name: "Calibri", size: 12, bold: true, color: { argb: WHITE } };
     c.alignment = { horizontal: "right", vertical: "middle" };
   }
 
-  // Total general de la deuda (naranja).
-  const totalGeneral = Number((cached[7] + cached[8] + cached[9] + cached[10]).toFixed(2));
+  // Última fila: total a descontar final (naranja).
   const finalRow = totalRow + 1;
   ws.getRow(finalRow).height = 30;
   for (let c = 1; c <= LAST_COL; c++) ws.getCell(finalRow, c).fill = fill(NAVY);
   ws.mergeCells(finalRow, 1, finalRow, LAST_COL - 1);
   const finalLabel = ws.getCell(finalRow, 1);
-  finalLabel.value = "TOTAL DEUDA";
+  finalLabel.value = "TOTAL A DESCONTAR FINAL";
   finalLabel.font = { name: "Calibri", size: 13, bold: true, color: { argb: WHITE } };
   finalLabel.alignment = { horizontal: "right", vertical: "middle", indent: 1 };
   const finalCell = ws.getCell(finalRow, LAST_COL);
-  finalCell.value = { formula: `G${totalRow}+H${totalRow}+I${totalRow}+J${totalRow}`, result: totalGeneral };
+  finalCell.value = { formula: `G${totalRow}+H${totalRow}+I${totalRow}+N(K${totalRow})`, result: finalPerson };
   finalCell.numFmt = MONEY_FORMAT;
   finalCell.font = { name: "Calibri", size: 14, bold: true, color: { argb: WHITE } };
   finalCell.fill = fill(ORANGE);
@@ -239,7 +251,7 @@ export async function buildLiquidacionWorkbook(
 
   ws.mergeCells(finalRow + 1, 1, finalRow + 1, LAST_COL);
   const note = ws.getCell(finalRow + 1, 1);
-  note.value = `${rows.length} orden(es) de compra con saldo pendiente · deuda de órdenes $${cached[7].toLocaleString("es-AR", { minimumFractionDigits: 2 })}`;
+  note.value = `${rows.length} orden(es) de compra con saldo pendiente · deuda de órdenes $${Number(cached[7]).toLocaleString("es-AR", { minimumFractionDigits: 2 })} · la empresa completa el SUELDO BRUTO y el 1% se calcula solo`;
   note.font = { name: "Calibri", size: 9, italic: true, color: { argb: "FF5B7A99" } };
   note.alignment = { horizontal: "right", vertical: "middle" };
 
