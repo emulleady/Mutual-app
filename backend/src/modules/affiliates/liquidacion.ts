@@ -101,15 +101,23 @@ export async function buildLiquidacionWorkbook(
   t3.font = { name: "Calibri", size: 10, color: { argb: MUTED } };
   t3.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
 
+  // Logo de la mutual, chico y centrado dentro de su casilla (columna A, filas 1 a 4 unidas).
+  ws.mergeCells(1, 1, 4, 1);
   const logoPath = getSmallLogoPath();
   if (logoPath) {
     const imageId = workbook.addImage({ filename: logoPath, extension: "png" });
-    ws.addImage(imageId, { tl: { col: 0.2, row: 0.05 }, ext: { width: 92, height: 92 } });
+    const LOGO_PX = 66;
+    const cellW = Math.round((ws.getColumn(1).width || 14) * 7 + 5);
+    const bandH = Math.round(headerHeights.reduce((a, b) => a + b, 0) * 4 / 3);
+    const rowPx = headerHeights.map((h) => (h * 4) / 3);
+    let y = Math.max(0, (bandH - LOGO_PX) / 2), row = 0;
+    while (row < rowPx.length - 1 && y >= rowPx[row]) { y -= rowPx[row]; row++; }
+    ws.addImage(imageId, { tl: { col: Math.max(0, (cellW - LOGO_PX) / 2) / cellW, row: row + y / rowPx[row] }, ext: { width: LOGO_PX, height: LOGO_PX } });
   }
 
-  // Línea naranja de acento (fila 5).
+  // Línea de acento (fila 5), del mismo color que las casillas de títulos.
   ws.getRow(5).height = 5;
-  for (let c = 1; c <= LAST_COL; c++) ws.getCell(5, c).fill = fill(ORANGE);
+  for (let c = 1; c <= LAST_COL; c++) ws.getCell(5, c).fill = fill(NAVY_SOFT);
 
   // Datos del asociado (fila 7).
   ws.getRow(6).height = 8;
@@ -143,7 +151,7 @@ export async function buildLiquidacionWorkbook(
     cell.font = { name: "Calibri", size: 10, bold: true, color: { argb: WHITE } };
     cell.fill = fill(i === LAST_COL - 1 ? ORANGE : NAVY_SOFT);
     cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
-    cell.border = { bottom: { style: "medium", color: { argb: ORANGE } } };
+    cell.border = { bottom: { style: "medium", color: { argb: NAVY_SOFT } } };
   });
 
   // Filas de datos (una por orden con saldo), filas alternadas.
