@@ -51,12 +51,13 @@ router.get("/:id/attachment", async (req: AuthenticatedRequest, res) => {
 });
 
 router.get("/count", async (_req, res) => {
-  const [requests, deposits, documents] = await Promise.all([
+  const [requests, deposits, documents, messages] = await Promise.all([
     prisma.companyRequest.count({ where: { status: "pendiente" } }),
     prisma.companyDeposit.count({ where: { status: "pendiente" } }),
     prisma.companyDocument.count({ where: { direction: "empresa", downloadedAt: null } }),
+    prisma.companyMessage.count({ where: { direction: "empresa", readAt: null } }),
   ]);
-  res.json({ pending: requests + deposits + documents, requests, deposits, documents });
+  res.json({ pending: requests + deposits + documents + messages, requests, deposits, documents, messages });
 });
 
 // ---------------- Comprobantes de depósito que cargan las empresas ----------------

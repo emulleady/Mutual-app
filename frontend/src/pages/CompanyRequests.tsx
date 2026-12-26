@@ -231,8 +231,57 @@ function ReceivedDocsPanel() {
   );
 }
 
+function ReceivedMessagesPanel() {
+  const [status, setStatus] = useState<"nuevos" | "todos">("nuevos");
+  const [list, setList] = useState<any[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  function load() {
+    api.receivedMessages(status).then(setList).catch((e) => setError(e.message));
+  }
+  useEffect(load, [status]);
+
+  async function markRead(id: number) {
+    setError(null);
+    try {
+      await api.markMessageRead(id);
+      load();
+    } catch (e: any) {
+      setError(e.message || "No se pudo marcar como leído");
+    }
+  }
+
+  return (
+    <div>
+      <div className="page-header">
+        <h2 style={{ margin: 0 }}>Mensajes de empresas</h2>
+        <select value={status} onChange={(e) => setStatus(e.target.value as any)}>
+          <option value="nuevos">Sin leer</option>
+          <option value="todos">Todos</option>
+        </select>
+      </div>
+      <p className="note">Respuestas y consultas que las empresas escriben desde su portal. Para escribirle a una empresa, entrá a su ficha en Empresas.</p>
+      {error && <div className="error-box">{error}</div>}
+      <table className="data-table">
+        <thead><tr><th>Enviado</th><th>Empresa</th><th>Mensaje</th><th></th></tr></thead>
+        <tbody>
+          {list.map((m) => (
+            <tr key={m.id}>
+              <td>{new Date(m.createdAt).toLocaleString("es-AR")}</td>
+              <td>{m.company?.name}</td>
+              <td><strong>{m.subject}</strong><div style={{ whiteSpace: "pre-wrap" }}>{m.body}</div></td>
+              <td>{!m.readAt && <button className="small-button" onClick={() => markRead(m.id)}>Marcar como leído</button>}</td>
+            </tr>
+          ))}
+          {list.length === 0 && <tr><td colSpan={4}>No hay mensajes</td></tr>}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function CompanyRequests() {
-  const [tab, setTab] = useState<"altas" | "depositos" | "documentos">("altas");
+  const [tab, setTab] = useState<"altas" | "depositos" | "documentos" | "mensajes">("altas");
   return (
     <div>
       <h1>Solicitudes de empresas</h1>
@@ -240,8 +289,9 @@ export default function CompanyRequests() {
         <button className={tab === "altas" ? "on" : ""} onClick={() => setTab("altas")}>Altas y bajas</button>
         <button className={tab === "depositos" ? "on" : ""} onClick={() => setTab("depositos")}>Comprobantes de depósito</button>
         <button className={tab === "documentos" ? "on" : ""} onClick={() => setTab("documentos")}>Documentos recibidos</button>
+        <button className={tab === "mensajes" ? "on" : ""} onClick={() => setTab("mensajes")}>Mensajes</button>
       </div>
-      {tab === "altas" ? <RequestsPanel /> : tab === "depositos" ? <DepositsPanel /> : <ReceivedDocsPanel />}
+      {tab === "altas" ? <RequestsPanel /> : tab === "depositos" ? <DepositsPanel /> : tab === "documentos" ? <ReceivedDocsPanel /> : <ReceivedMessagesPanel />}
     </div>
   );
 }

@@ -3,7 +3,7 @@ import { api } from "../api/client";
 
 // Portal de la empresa: solo lectura de sus asociados, descarga de la liquidación
 // y solicitudes de alta/baja (que la Mutual revisa). Todo se valida en el servidor.
-type Tab = "asociados" | "ordenes" | "liquidacion" | "solicitudes" | "documentos";
+type Tab = "asociados" | "ordenes" | "liquidacion" | "solicitudes" | "documentos" | "mensajes";
 
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 
@@ -19,6 +19,9 @@ export default function Portal({ onLogout }: { onLogout: () => void }) {
   const refreshDocs = () =>
     api.portalDocuments().then((l: any[]) => setNewDocs(l.filter((d) => d.direction === "mutual" && !d.downloadedAt).length)).catch(() => {});
   useEffect(() => { refreshDocs(); }, []);
+  const [newMsgs, setNewMsgs] = useState(0);
+  const refreshMsgs = () => api.portalUnreadMessages().then((r: any) => setNewMsgs(r.unread || 0)).catch(() => {});
+  useEffect(() => { refreshMsgs(); }, []);
 
   useEffect(() => {
     api.portalMe().then(setMe).catch((e) => setError(e.message || "No se pudo cargar el portal"));
@@ -47,12 +50,14 @@ export default function Portal({ onLogout }: { onLogout: () => void }) {
               <button className={tab === "liquidacion" ? "on" : ""} onClick={() => setTab("liquidacion")}>Liquidación mensual</button>
               <button className={tab === "solicitudes" ? "on" : ""} onClick={() => setTab("solicitudes")}>Altas y bajas</button>
               <button className={tab === "documentos" ? "on" : ""} onClick={() => setTab("documentos")}>Documentos{newDocs > 0 ? ` (${newDocs})` : ""}</button>
+              <button className={tab === "mensajes" ? "on" : ""} onClick={() => setTab("mensajes")}>Mensajes{newMsgs > 0 ? ` (${newMsgs})` : ""}</button>
             </div>
             {tab === "asociados" && <Affiliates />}
             {tab === "ordenes" && <Orders />}
             {tab === "liquidacion" && <Liquidacion />}
             {tab === "solicitudes" && <Requests />}
             {tab === "documentos" && <Documents onChanged={refreshDocs} />}
+            {tab === "mensajes" && <Messages onRead={refreshMsgs} />}
           </>
         )}
       </div>
@@ -428,6 +433,71 @@ function Documents({ onChanged }: { onChanged: () => void }) {
             </table>
           </>
         )}
+      </div>
+    </>
+  );
+}
+
+// Mensajes con la Mutual (por ejemplo, pedidos de pago) y respuestas de la empresa.
+function Messages({ onRead }: { onRead: () => void }) {
+  const [list, setList] = useState<any[]>([]);
+  const [subject, setSubject] = useState("");
+  const [body, setBody] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const load = () => api.portalMessages().then(setList).catch((e) => setError(e.message));
+  useEffect(() => {
+    load();
+    // Al abrir la solapa, los mensajes de la Mutual quedan como leídos.
+    api.portalMarkMessagesRead().then(onRead).catch(() => {});
+  }, []);
+
+  async function send(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setOk(null);
+    try {
+      await api.portalSendMessage({ subject: subject.trim(), body: body.trim() });
+      setSubject("");
+      setBody("");
+      setOk("Mensaje enviado a la Mutual.");
+      load();
+    } catch (err: any) {
+      setError(err.message || "No se pudo enviar el mensaje");
+    }
+    setBusy(false);
+  }
+
+  return (
+    <>
+      <div className="portal-card">
+        <h3 style={{ marginTop: 0 }}>Mensajes con la Mutual</h3>
+        {error && <div className="error-box">{error}</div>}
+        {list.map((m) => (
+          <div key={m.id} style={{ borderTop: "1px solid var(--line)", padding: "10px 0" }}>
+            <div>
+              <strong>{m.subject}</strong>{" "}
+              <span className="portal-note">
+                — {m.direction === "mutual" ? "de la Mutual" : "enviado por ustedes"}, {new Date(m.createdAt).toLocaleString("es-AR")}
+              </span>
+            </div>
+            <div style={{ whiteSpace: "pre-wrap", marginTop: 4 }}>{m.body}</div>
+          </div>
+        ))}
+        {list.length === 0 && <p className="portal-note">Todavía no hay mensajes.</p>}
+      </div>
+
+      <div className="portal-card">
+        <h3 style={{ marginTop: 0 }}>Escribir a la Mutual</h3>
+        <form onSubmit={send} style={{ display: "flex", flexDirection: "column", gap: 10, maxWidth: 520 }}>
+          <input placeholder="Asunto" value={subject} maxLength={120} onChange={(e) => setSubject(e.target.value)} required />
+          <textarea placeholder="Mensaje" rows={4} value={body} maxLength={2000} onChange={(e) => setBody(e.target.value)} required />
+          {ok && <div className="portal-ok">{ok}</div>}
+          <div><button type="submit" disabled={busy || !subject.trim() || !body.trim()}>{busy ? "Enviando..." : "Enviar a la Mutual"}</button></div>
+        </form>
       </div>
     </>
   );

@@ -10,14 +10,24 @@ const router = Router();
 router.use(requireAuth);
 router.use(requirePermission("users.manage"));
 
-// Listado de usuarios internos (sin exponer el hash de la contraseña).
+// Listado de usuarios (sin exponer el hash de la contraseña), separados en
+// tres grupos: empresas (portal), comercios (farmacia / comercios adheridos)
+// y comisión (el resto: administrador, secretarios y roles propios).
+// Los accesos quitados ("-eliminada-" / "-eliminado-") no se listan.
+function groupOf(roleName: string): "empresa" | "comercio" | "comision" {
+  if (roleName === "Empresa") return "empresa";
+  if (/comercio|farmacia/i.test(roleName)) return "comercio";
+  return "comision";
+}
+
 router.get("/", async (_req, res) => {
   const users = await prisma.user.findMany({
-    include: { role: true, branch: true },
+    where: { NOT: [{ username: { contains: "-eliminada-" } }, { username: { contains: "-eliminado-" } }] },
+    include: { role: true, branch: true, company: { select: { id: true, name: true } } },
     orderBy: { username: "asc" },
   });
   res.json(
-    users.map((u) => ({
+    users.map((u: any) => ({
       id: u.id,
       username: u.username,
       fullName: u.fullName,
@@ -25,6 +35,9 @@ router.get("/", async (_req, res) => {
       roleId: u.roleId,
       branch: u.branch?.name ?? null,
       active: u.active,
+      group: groupOf(u.role.name),
+      companyId: u.company?.id ?? null,
+      companyName: u.company?.name ?? null,
     }))
   );
 });
@@ -369,6 +382,58 @@ router.post("/:id/toggle-active", async (req: AuthenticatedRequest, res) => {
   });
 
   res.json({ id: updated.id, active: updated.active });
+});
+
+// Cambiar el nombre (y, si hace falta, el usuario de acceso) de una persona:
+// por ejemplo cuando otra persona queda a cargo del mismo acceso.
+router.put("/:id", async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  const user = await prisma.user.findUnique({ where: { id } });
+  if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
+  const parsed = z.object({
+    fullName: z.string().trim().min(1).max(100).optional(),
+    username: z.string().trim().min(4).max(40).optional(),
+  }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "Datos inválidos: el nombre no puede quedar vacío y el usuario necesita al menos 4 caracteres" });
+  const data: any = {};
+  if (parsed.data.fullName && parsed.data.fullName !== user.fullName) data.fullName = parsed.data.fullName;
+  if (parsed.data.username && parsed.data.username !== user.username) {
+    if (await prisma.user.findUnique({ where: { username: parsed.data.username } })) {
+      return res.status(400).json({ error: "Ese nombre de usuario ya existe" });
+    }
+    data.username = parsed.data.username;
+  }
+  if (Object.keys(data).length === 0) return res.json({ ok: true, changed: false });
+  const updated = await prisma.user.update({ where: { id }, data });
+  await logAudit({
+    userId: req.user?.id, action: "update", entityType: "user", entityId: id,
+    beforeData: { fullName: user.fullName, username: user.username },
+    afterData: { fullName: updated.fullName, username: updated.username }, ipAddress: req.ip,
+  });
+  res.json({ ok: true, changed: true });
+});
+
+// Quitar a una persona: queda deshabilitada, desvinculada de su empresa y
+// desaparece del listado, y su nombre de usuario se libera. El registro no se
+// borra porque tiene historial de auditoría de lo que hizo.
+router.delete("/:id", async (req: AuthenticatedRequest, res) => {
+  const id = Number(req.params.id);
+  const user = await prisma.user.findUnique({ where: { id }, include: { role: true } });
+  if (!user) return res.status(404).json({ error: "Usuario no encontrado" });
+  if (user.id === req.user?.id) return res.status(400).json({ error: "No podés quitar tu propio usuario" });
+  if (user.role.name === ADMIN_ROLE) {
+    const otherAdmins = await prisma.user.count({ where: { id: { not: id }, active: true, role: { name: ADMIN_ROLE } } });
+    if (otherAdmins === 0) return res.status(400).json({ error: "No se puede quitar al único administrador activo" });
+  }
+  await prisma.user.update({
+    where: { id },
+    data: { active: false, companyId: null, username: `${user.username}-eliminado-${user.id}` },
+  });
+  await logAudit({
+    userId: req.user?.id, action: "delete", entityType: "user", entityId: id,
+    beforeData: { username: user.username, fullName: user.fullName, role: user.role.name }, ipAddress: req.ip,
+  });
+  res.json({ ok: true });
 });
 
 // Restablecer contraseña de un usuario (lo hace el administrador).

@@ -144,6 +144,21 @@ export const api = {
     request(`/companies/${companyId}/portal-user/reset-password`, { method: "POST" }),
   togglePortalUser: (companyId: number) =>
     request(`/companies/${companyId}/portal-user/toggle-active`, { method: "POST" }),
+  updatePortalUser: (companyId: number, data: { fullName?: string; username?: string }) =>
+    request(`/companies/${companyId}/portal-user`, { method: "PUT", body: JSON.stringify(data) }),
+  removePortalUser: (companyId: number) =>
+    request(`/companies/${companyId}/portal-user`, { method: "DELETE" }),
+  // Mensajes con las empresas
+  companyMessages: (companyId: number) => request(`/company-messages/company/${companyId}`),
+  sendCompanyMessage: (companyId: number, data: { subject: string; body: string }) =>
+    request(`/company-messages/company/${companyId}`, { method: "POST", body: JSON.stringify(data) }),
+  receivedMessages: (status: string) => request(`/company-messages/received?status=${status}`),
+  markMessageRead: (id: number) => request(`/company-messages/${id}/read`, { method: "POST" }),
+  portalMessages: () => request("/portal/messages"),
+  portalUnreadMessages: () => request("/portal/messages/unread"),
+  portalMarkMessagesRead: () => request("/portal/messages/read", { method: "POST" }),
+  portalSendMessage: (data: { subject: string; body: string }) =>
+    request("/portal/messages", { method: "POST", body: JSON.stringify(data) }),
   companyRequests: (status: string) => request(`/company-requests?status=${status}`),
   companyRequestsCount: () => request("/company-requests/count"),
   resolveCompanyRequest: (id: number, status: string, note: string) =>
@@ -227,6 +242,9 @@ export const api = {
   changeUserRole: (id: number, roleId: number) =>
     request(`/users/${id}/role`, { method: "POST", body: JSON.stringify({ roleId }) }),
   createUser: (data: unknown) => request("/users", { method: "POST", body: JSON.stringify(data) }),
+  updateUser: (id: number, data: { fullName?: string; username?: string }) =>
+    request(`/users/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  removeUser: (id: number) => request(`/users/${id}`, { method: "DELETE" }),
   toggleUserActive: (id: number) => request(`/users/${id}/toggle-active`, { method: "POST" }),
   resetUserPassword: (id: number, password: string) =>
     request(`/users/${id}/reset-password`, { method: "POST", body: JSON.stringify({ password }) }),

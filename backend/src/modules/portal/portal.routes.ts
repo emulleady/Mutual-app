@@ -104,6 +104,10 @@ router.get("/liquidacion", async (req: AuthenticatedRequest, res) => {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
     return res.status(400).json({ error: "Elegí un mes válido" });
   }
+  const co = await prisma.company.findUnique({ where: { id: companyIdOf(req) }, select: { billingStartMonth: true } });
+  if (co?.billingStartMonth && month < co.billingStartMonth) {
+    return res.status(400).json({ error: `Su empresa se liquida desde ${co.billingStartMonth}: no corresponde ${month}.` });
+  }
   const result = await buildCompanyMonthlyLiquidacion(companyIdOf(req), month);
   if (!result) return res.status(400).json({ error: "No se pudo generar la liquidación" });
 
@@ -442,6 +446,48 @@ router.get("/documents/:id/file", async (req: AuthenticatedRequest, res) => {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Disposition", `attachment; filename="${d.fileName}"`);
   res.send(Buffer.from(d.data));
+});
+
+// ---------------- Mensajes con la Mutual ----------------
+router.get("/messages", async (req: AuthenticatedRequest, res) => {
+  const list = await prisma.companyMessage.findMany({
+    where: { companyId: companyIdOf(req) },
+    orderBy: { createdAt: "desc" },
+    take: 200,
+    select: { id: true, direction: true, subject: true, body: true, createdAt: true, readAt: true },
+  });
+  res.json(list);
+});
+
+router.get("/messages/unread", async (req: AuthenticatedRequest, res) => {
+  const unread = await prisma.companyMessage.count({ where: { companyId: companyIdOf(req), direction: "mutual", readAt: null } });
+  res.json({ unread });
+});
+
+// Marca como leídos los mensajes de la Mutual (al abrir la solapa).
+router.post("/messages/read", async (req: AuthenticatedRequest, res) => {
+  await prisma.companyMessage.updateMany({
+    where: { companyId: companyIdOf(req), direction: "mutual", readAt: null },
+    data: { readAt: new Date() },
+  });
+  res.json({ ok: true });
+});
+
+router.post("/messages", async (req: AuthenticatedRequest, res) => {
+  const parsed = z.object({
+    subject: z.string().trim().min(1, "Escribí el asunto").max(120),
+    body: z.string().trim().min(1, "Escribí el mensaje").max(2000),
+  }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || "Datos inválidos" });
+  const created = await prisma.companyMessage.create({
+    data: { companyId: companyIdOf(req), direction: "empresa", subject: parsed.data.subject, body: parsed.data.body, createdByUserId: req.user!.id },
+    select: { id: true },
+  });
+  await logAudit({
+    userId: req.user!.id, action: "create", entityType: "company_message", entityId: created.id,
+    afterData: { direction: "empresa", subject: parsed.data.subject }, ipAddress: req.ip,
+  });
+  res.status(201).json({ id: created.id });
 });
 
 export default router;

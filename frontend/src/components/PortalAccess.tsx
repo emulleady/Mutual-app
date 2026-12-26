@@ -9,6 +9,8 @@ export default function PortalAccess({ companyId, companyActive }: { companyId: 
   const [creds, setCreds] = useState<{ username: string; temporaryPassword: string } | null>(null);
   const [form, setForm] = useState({ username: "", fullName: "" });
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [edit, setEdit] = useState({ fullName: "", username: "" });
 
   function load() {
     api.portalUser(companyId).then(setInfo).catch((e) => setError(e.message));
@@ -71,7 +73,7 @@ export default function PortalAccess({ companyId, companyActive }: { companyId: 
       ) : (
         <>
           <p>
-            Usuario: <strong>{info.username}</strong>{" "}
+            Persona a cargo: <strong>{info.fullName || "—"}</strong> · Usuario: <strong>{info.username}</strong>{" "}
             <span className={`badge badge-${info.active ? "active" : "inactive"}`}>{info.active ? "Habilitado" : "Deshabilitado"}</span>
             {info.mustChangePassword && <span className="note"> — todavía no cambió la clave temporal</span>}
             {info.locked && <span className="note" style={{ color: "var(--bad-text)" }}> — bloqueado por intentos fallidos (se libera solo)</span>}
@@ -91,7 +93,29 @@ export default function PortalAccess({ companyId, companyActive }: { companyId: 
             <button className="small-button" disabled={busy} onClick={() => run(() => api.togglePortalUser(companyId))}>
               {info.active ? "Deshabilitar acceso" : "Habilitar acceso"}
             </button>
+            <button className="small-button" disabled={busy}
+              onClick={() => { setEdit({ fullName: info.fullName || "", username: info.username || "" }); setEditing((v) => !v); }}>
+              Cambiar persona a cargo
+            </button>
+            <button className="small-button" style={{ color: "var(--bad-text)" }} disabled={busy}
+              onClick={() => {
+                if (window.confirm(`Se quita el acceso de ${info.fullName || info.username}. Ya no podrá entrar y podés crear un acceso nuevo para otra persona. ¿Continuar?`))
+                  run(() => api.removePortalUser(companyId));
+              }}>
+              Quitar acceso
+            </button>
           </div>
+          {editing && (
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+              <input placeholder="Nombre de la persona" value={edit.fullName} onChange={(e) => setEdit({ ...edit, fullName: e.target.value })} />
+              <input placeholder="Usuario" value={edit.username} onChange={(e) => setEdit({ ...edit, username: e.target.value })} />
+              <button disabled={busy || !edit.fullName.trim() || edit.username.trim().length < 4}
+                onClick={async () => { await run(() => api.updatePortalUser(companyId, { fullName: edit.fullName.trim(), username: edit.username.trim() })); setEditing(false); }}>
+                Guardar
+              </button>
+              <span className="note" style={{ margin: 0 }}>Si cambia el usuario, la persona tiene que ingresar con el nuevo. La contraseña no cambia.</span>
+            </div>
+          )}
         </>
       )}
     </div>

@@ -111,6 +111,10 @@ model Company {
   requests    CompanyRequest[]
   deposits    CompanyDeposit[]
   documents   CompanyDocument[]
+  messages    CompanyMessage[]
+  // Primer mes que se liquida y se cobra a la empresa (AAAA-MM). Los meses
+  // anteriores no corresponden. Vacío = sin límite (empresas anteriores).
+  billingStartMonth String?
 
   @@map("companies")
 }
@@ -668,4 +672,20 @@ model PersonService {
   dependent     Dependent?  @relation(fields: [dependentId], references: [id])
 
   @@map("person_services")
+}
+
+// Mensajes entre la Mutual y cada empresa (por ejemplo, pedidos de pago).
+model CompanyMessage {
+  id              Int       @id @default(autoincrement())
+  companyId       Int
+  direction       String    // "mutual" (la Mutual escribe) | "empresa" (responde la empresa)
+  subject         String
+  body            String
+  createdByUserId Int
+  createdAt       DateTime  @default(now())
+  readAt          DateTime? // cuándo lo leyó la otra parte
+  company         Company   @relation(fields: [companyId], references: [id])
+
+  @@index([companyId, createdAt])
+  @@map("company_messages")
 }

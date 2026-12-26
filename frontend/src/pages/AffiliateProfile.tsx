@@ -48,15 +48,15 @@ export default function AffiliateProfile() {
   useEffect(() => { api.getMembershipFees().then(setMembershipFees).catch(() => {}); }, []);
   useEffect(() => { api.getServiceTypes().then((l: any[]) => setServiceCatalog(l.filter((t) => t.active))).catch(() => {}); }, []);
 
-  // Al elegir un tipo de socio, se precarga el valor de cuota configurado
-  // en Configuración — pero solo si el campo todavía está vacío, para no
-  // pisar un valor ya cargado a mano.
+  // Al cambiar el tipo de socio, el valor de cuota pasa al que está configurado
+  // en Configuración para ese tipo (se puede corregir a mano después). Si ese
+  // tipo no tiene valor configurado, se deja lo que había.
   function handleSocioTypeChange(value: string) {
     const match = membershipFees.find((f) => f.socioType === value);
     setForm((f: any) => ({
       ...f,
       socioType: value,
-      feeAmount: !f.feeAmount && match ? String(match.feeAmount) : f.feeAmount,
+      feeAmount: match ? String(match.feeAmount) : f.feeAmount,
     }));
   }
 

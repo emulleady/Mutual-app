@@ -129,6 +129,50 @@ router.post("/:id/portal-user/toggle-active", requirePermission("users.manage"),
   res.json({ active: updated.active });
 });
 
+// Cambia la persona a cargo (nombre) y, si hace falta, el usuario de acceso.
+router.put("/:id/portal-user", requirePermission("users.manage"), async (req: AuthenticatedRequest, res) => {
+  const user = await findPortalUser(Number(req.params.id));
+  if (!user) return res.status(404).json({ error: "Esta empresa no tiene acceso al portal" });
+  const parsed = z.object({
+    fullName: z.string().trim().min(1).max(100).optional(),
+    username: z.string().trim().min(4).max(40).optional(),
+  }).safeParse(req.body || {});
+  if (!parsed.success) return res.status(400).json({ error: "Datos inválidos: el nombre no puede quedar vacío y el usuario necesita al menos 4 caracteres" });
+  const data: any = {};
+  if (parsed.data.fullName && parsed.data.fullName !== user.fullName) data.fullName = parsed.data.fullName;
+  if (parsed.data.username && parsed.data.username !== user.username) {
+    if (await prisma.user.findUnique({ where: { username: parsed.data.username } })) {
+      return res.status(400).json({ error: "Ese nombre de usuario ya existe" });
+    }
+    data.username = parsed.data.username;
+  }
+  if (Object.keys(data).length === 0) return res.json({ ok: true, changed: false });
+  const updated = await prisma.user.update({ where: { id: user.id }, data });
+  await logAudit({
+    userId: req.user?.id, action: "update", entityType: "portal_user", entityId: user.id,
+    beforeData: { fullName: user.fullName, username: user.username },
+    afterData: { fullName: updated.fullName, username: updated.username }, ipAddress: req.ip,
+  });
+  res.json({ ok: true, changed: true, username: updated.username, fullName: updated.fullName });
+});
+
+// Quita el acceso de la persona: queda deshabilitada y desvinculada de la empresa
+// (el usuario se libera para crear uno nuevo). No se borra el registro porque
+// tiene historial de auditoría de lo que hizo.
+router.delete("/:id/portal-user", requirePermission("users.manage"), async (req: AuthenticatedRequest, res) => {
+  const user = await findPortalUser(Number(req.params.id));
+  if (!user) return res.status(404).json({ error: "Esta empresa no tiene acceso al portal" });
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { active: false, companyId: null, username: `${user.username}-eliminada-${user.id}` },
+  });
+  await logAudit({
+    userId: req.user?.id, action: "delete", entityType: "portal_user", entityId: user.id,
+    beforeData: { username: user.username, fullName: user.fullName, companyId: user.companyId }, ipAddress: req.ip,
+  });
+  res.json({ ok: true });
+});
+
 router.get("/:id", requireAreaAccess("companies"), async (req, res) => {
   const id = Number(req.params.id);
   const company = await prisma.company.findUnique({
@@ -225,13 +269,24 @@ const companySchema = z.object({
   email: z.string().optional().nullable(),
   contactEmail: z.string().optional().nullable(),
   contactMobile: z.string().optional().nullable(),
+  // Primer mes que se liquida (AAAA-MM). Vacío = sin límite.
+  billingStartMonth: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Mes inválido (AAAA-MM)").optional().nullable(),
 });
+
+// Mes actual en hora argentina (AAAA-MM).
+function currentMonthAR(): string {
+  return new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 7);
+}
 
 router.post("/", requirePermission("companies.manage"), async (req: AuthenticatedRequest, res) => {
   const parsed = companySchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
 
-  const created = await prisma.company.create({ data: parsed.data });
+  // Una empresa nueva se liquida desde el mes en que se crea (o el que se indique):
+  // no le corresponden los meses anteriores.
+  const created = await prisma.company.create({
+    data: { ...parsed.data, billingStartMonth: parsed.data.billingStartMonth || currentMonthAR() },
+  });
 
   await logAudit({
     userId: req.user?.id,
@@ -341,6 +396,7 @@ router.post("/:id/delete", async (req: AuthenticatedRequest, res) => {
       });
     }
     await tx.companyRequest.deleteMany({ where: { companyId: id } });
+    await tx.companyMessage.deleteMany({ where: { companyId: id } });
     await tx.company.delete({ where: { id } });
   });
 
@@ -364,6 +420,10 @@ router.post("/:id/delete", async (req: AuthenticatedRequest, res) => {
 router.get("/:id/liquidacion", requireAreaAccess("companies"), async (req, res) => {
   const id = Number(req.params.id);
   const month = String(req.query.month || "");
+  const co = await prisma.company.findUnique({ where: { id }, select: { billingStartMonth: true } });
+  if (co?.billingStartMonth && /^\d{4}-\d{2}$/.test(month) && month < co.billingStartMonth) {
+    return res.status(400).json({ error: `Esta empresa se liquida desde ${co.billingStartMonth}: no corresponde liquidar ${month}.` });
+  }
   const result = await buildCompanyMonthlyLiquidacion(id, month);
   if (!result) return res.status(400).json({ error: "Empresa no encontrada o mes inválido (usar AAAA-MM)" });
 

@@ -8,6 +8,8 @@ export default function Users() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ username: "", password: "", fullName: "", roleId: "" });
   const [error, setError] = useState<string | null>(null);
+  // Usuarios separados en grupos: comisión (internos), empresas (portal) y comercios.
+  const [group, setGroup] = useState<"comision" | "empresa" | "comercio">("comision");
 
   const [editingPermissionsFor, setEditingPermissionsFor] = useState<any | null>(null);
   const [permissions, setPermissions] = useState<any[]>([]);
@@ -38,6 +40,27 @@ export default function Users() {
       load();
     } catch (err: any) {
       alert(err.message);
+    }
+  }
+
+  async function handleRename(user: any) {
+    const fullName = window.prompt(`Nombre de la persona a cargo del usuario ${user.username}:`, user.fullName);
+    if (fullName === null || !fullName.trim() || fullName.trim() === user.fullName) return;
+    try {
+      await api.updateUser(user.id, { fullName: fullName.trim() });
+      load();
+    } catch (err: any) {
+      alert(err.message || "No se pudo cambiar el nombre");
+    }
+  }
+
+  async function handleRemove(user: any) {
+    if (!window.confirm(`Se quita a ${user.fullName} (${user.username}). Deja de poder ingresar y desaparece de esta lista; su historial de auditoría se conserva. ¿Continuar?`)) return;
+    try {
+      await api.removeUser(user.id);
+      load();
+    } catch (err: any) {
+      alert(err.message || "No se pudo quitar el usuario");
     }
   }
 
@@ -151,28 +174,59 @@ export default function Users() {
         </form>
       )}
 
+      <div className="portal-tabs" style={{ margin: "12px 0" }}>
+        {([["comision", "Comisión"], ["empresa", "Empresas"], ["comercio", "Comercios"]] as const).map(([key, label]) => (
+          <button key={key} className={group === key ? "on" : ""} onClick={() => setGroup(key)}>
+            {label} ({users.filter((u) => u.group === key).length})
+          </button>
+        ))}
+      </div>
+      {group === "empresa" && (
+        <p className="note">
+          Los accesos de empresa se crean y se restablecen desde Empresas → Acceso al portal. Desde acá podés cambiar el nombre de la persona a cargo o quitarla.
+        </p>
+      )}
+      {group === "comercio" && (
+        <p className="note">Usuarios con un rol de comercio o farmacia (el nombre del rol incluye "comercio" o "farmacia").</p>
+      )}
+
       <table className="data-table">
-        <thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th></th></tr></thead>
+        <thead>
+          <tr>
+            <th>Usuario</th><th>Nombre</th>
+            <th>{group === "empresa" ? "Empresa" : "Rol"}</th>
+            <th>Estado</th><th></th>
+          </tr>
+        </thead>
         <tbody>
-          {users.map((u) => (
+          {users.filter((u) => u.group === group).map((u) => (
             <tr key={u.id}>
               <td>{u.username}</td>
               <td>{u.fullName}</td>
               <td>
-                <select value={u.roleId} onChange={(e) => handleChangeRole(u, Number(e.target.value))}>
-                  {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                </select>
+                {group === "empresa" ? (
+                  u.companyName || "—"
+                ) : (
+                  <select value={u.roleId} onChange={(e) => handleChangeRole(u, Number(e.target.value))}>
+                    {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                  </select>
+                )}
               </td>
               <td><span className={`badge badge-${u.active ? "active" : "inactive"}`}>{u.active ? "activo" : "inactivo"}</span></td>
               <td style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                <button className="small-button" onClick={() => openPermissions(u)}>Permisos</button>
-                <button className="small-button" onClick={() => handleReset(u.id)}>Restablecer contraseña</button>
+                {group !== "empresa" && <button className="small-button" onClick={() => openPermissions(u)}>Permisos</button>}
+                <button className="small-button" onClick={() => handleRename(u)}>Cambiar nombre</button>
+                {group !== "empresa" && <button className="small-button" onClick={() => handleReset(u.id)}>Restablecer contraseña</button>}
                 <button className="small-button" onClick={() => handleToggle(u.id)}>
                   {u.active ? "Desactivar" : "Activar"}
                 </button>
+                <button className="small-button" style={{ color: "var(--bad-text)" }} onClick={() => handleRemove(u)}>Quitar</button>
               </td>
             </tr>
           ))}
+          {users.filter((u) => u.group === group).length === 0 && (
+            <tr><td colSpan={5}>No hay usuarios en este grupo</td></tr>
+          )}
         </tbody>
       </table>
     </div>

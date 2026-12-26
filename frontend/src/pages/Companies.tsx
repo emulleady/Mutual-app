@@ -2,6 +2,7 @@ import { can } from "../utils/permissions";
 import { useEffect, useState } from "react";
 import PortalAccess from "../components/PortalAccess";
 import CompanyDocuments from "../components/CompanyDocuments";
+import CompanyMessages from "../components/CompanyMessages";
 import { hasPermission } from "../utils/permissions";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
@@ -12,7 +13,8 @@ export default function Companies() {
   const [companies, setCompanies] = useState<any[]>([]);
   const [selected, setSelected] = useState<any | null>(null);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ name: "", cuit: "", address: "", phone: "", email: "", contactName: "", contactEmail: "", contactMobile: "" });
+  const emptyForm = () => ({ name: "", cuit: "", address: "", phone: "", email: "", contactName: "", contactEmail: "", contactMobile: "", billingStartMonth: new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 7) });
+  const [form, setForm] = useState(emptyForm());
   const [search, setSearch] = useState("");
   // Por defecto se muestran solo las empresas activas.
   const [statusFilter, setStatusFilter] = useState<"" | "active" | "inactive">("active");
@@ -52,6 +54,20 @@ export default function Companies() {
     }
   }
 
+  const [startMonth, setStartMonth] = useState("");
+  useEffect(() => { setStartMonth(selected?.billingStartMonth || ""); }, [selected?.id, selected?.billingStartMonth]);
+  async function saveStartMonth() {
+    if (!selected) return;
+    try {
+      await api.updateCompany(selected.id, { billingStartMonth: startMonth || null });
+      window.alert(startMonth ? `Listo: se liquida desde ${startMonth}.` : "Listo: sin límite de meses.");
+      openCompany(selected.id);
+      load();
+    } catch (err: any) {
+      window.alert(err.message || "No se pudo guardar");
+    }
+  }
+
   function load() {
     api.listCompanies().then(setCompanies).catch(() => {});
   }
@@ -66,9 +82,9 @@ export default function Companies() {
     e.preventDefault();
     setError(null);
     try {
-      await api.createCompany(form);
+      await api.createCompany({ ...form, billingStartMonth: form.billingStartMonth || null });
       setShowForm(false);
-      setForm({ name: "", cuit: "", address: "", phone: "", email: "", contactName: "", contactEmail: "", contactMobile: "" });
+      setForm(emptyForm());
       load();
     } catch (err: any) {
       setError(err.message || "No se pudo crear la empresa");
@@ -148,9 +164,20 @@ export default function Companies() {
           <dt>Contacto</dt><dd style={{ whiteSpace: "pre-line" }}>{selected.contactName || "—"}</dd>
           <dt>Email de contacto</dt><dd style={{ whiteSpace: "pre-line" }}>{selected.contactEmail || "—"}</dd>
           <dt>Celular de contacto</dt><dd style={{ whiteSpace: "pre-line" }}>{selected.contactMobile || "—"}</dd>
+          <dt>Se liquida desde</dt>
+          <dd>
+            {canManage ? (
+              <span style={{ display: "inline-flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <input type="month" value={startMonth} onChange={(e) => setStartMonth(e.target.value)} />
+                <button className="small-button" onClick={saveStartMonth}>Guardar</button>
+                <span className="note" style={{ margin: 0 }}>Los meses anteriores no se liquidan ni se cobran. Vacío = sin límite.</span>
+              </span>
+            ) : (selected.billingStartMonth || "Sin límite")}
+          </dd>
         </dl>
 
         {hasPermission("users.manage") && <PortalAccess companyId={selected.id} companyActive={selected.active} />}
+        <CompanyMessages companyId={selected.id} companyName={selected.name} canManage={canManage} />
         <CompanyDocuments companyId={selected.id} canManage={canManage} />
 
         <h3>Asociados activos en esta empresa ({selected.affiliates.length})</h3>
@@ -229,6 +256,10 @@ export default function Companies() {
             onChange={(e) => setForm({ ...form, contactEmail: e.target.value })} />
           <input placeholder="Celular de contacto" value={form.contactMobile}
             onChange={(e) => setForm({ ...form, contactMobile: e.target.value })} />
+          <label className="note" style={{ margin: 0 }}>Se liquida desde
+            <input type="month" value={form.billingStartMonth} style={{ marginLeft: 6 }}
+              onChange={(e) => setForm({ ...form, billingStartMonth: e.target.value })} />
+          </label>
           {error && <div className="error-box">{error}</div>}
           <button type="submit">Guardar</button>
         </form>

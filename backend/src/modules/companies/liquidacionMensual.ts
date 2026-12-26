@@ -27,7 +27,7 @@ const TOTAL_COL = 9; // columna I: total a descontar
 const SUELDO_COL = 11; // K: la empresa completa el sueldo
 const PCT_COL = 12; // L: 1% del sueldo (fórmula)
 const FINAL_COL = 13; // M: total final por asociado (descuento + Medife + 1%)
-const LAST_COL = 13; // columnas A..M (J = MEDIFE, K = SUELDO, L = 1% SUELDO, M = TOTAL FINAL)
+const LAST_COL = 13; // columnas A..M (J = OBRA SOCIAL, K = SUELDO, L = 1% SUELDO, M = TOTAL FINAL)
 
 export function parseMonth(month: string): { start: Date; end: Date; year: number; monthIndex: number } | null {
   const match = /^(\d{4})-(\d{2})$/.exec(month);
@@ -89,7 +89,9 @@ export async function computeLiquidacionData(companyId: number, month: string) {
   // La cuota social se liquida desde el mes del alta: un asociado que se dio de
   // alta despues del mes que se liquida (o que ya estaba de baja antes) no entra.
   // Sin periodos cargados (datos viejos) se liquida siempre.
-  const affiliates = allAffiliates.filter((a: any) =>
+  // Una empresa nueva no se liquida en los meses anteriores a su inicio.
+  const beforeStart = !!(company as any).billingStartMonth && month < (company as any).billingStartMonth;
+  const affiliates = beforeStart ? [] : allAffiliates.filter((a: any) =>
     !a.periods || a.periods.length === 0 ||
     a.periods.some((p: any) => p.startDate < range.end && (!p.endDate || p.endDate >= range.start))
   );
@@ -178,7 +180,7 @@ export async function computeLiquidacionData(companyId: number, month: string) {
     }
 
     // Medife: el titular y cada familiar activo con cuota Medife cargada. Va en
-    // la columna MEDIFE y se suma al total a descontar.
+    // la columna OBRA SOCIAL y se suma al total a descontar.
     const titularMedife = Number((a as any).medifeFee || 0);
     if (titularMedife > 0) {
       lines.push({ detalle: "Medife - Titular", fecha: null, orden: "", cuota: "", vence: null, monto: 0, medife: Number(titularMedife.toFixed(2)) });
@@ -327,7 +329,7 @@ export async function buildCompanyMonthlyLiquidacion(
   // Encabezado de la tabla (fila 8).
   const headers = [
     "N.º ASOCIADO", "APELLIDO Y NOMBRE", "D.N.I.", "DETALLE", "FECHA ORDEN", "N.º DE ORDEN",
-    "CUOTA", "MONTO CUOTA", "DESC. DE CS+CSP+OC", "MEDIFE", "SUELDO", "1% DEL SUELDO", "TOTAL A DESCONTAR FINAL",
+    "CUOTA", "MONTO CUOTA", "DESC. DE CS+CSP+OC", "OBRA SOCIAL", "SUELDO", "1% DEL SUELDO", "TOTAL A DESCONTAR FINAL",
   ];
   const headerRow = ws.getRow(8);
   headerRow.height = 30;
@@ -358,7 +360,7 @@ export async function buildCompanyMonthlyLiquidacion(
         l.cuota,
         l.medife ? null : l.monto,
         idx === 0 ? p.subtotal : null,
-        l.medife ?? null, // MEDIFE (titular y familiares)
+        l.medife ?? null, // OBRA SOCIAL (Medife: titular y familiares)
         null, // SUELDO: lo completa la empresa
         idx === 0 ? { formula: `IF(K${row}="","",ROUND(K${row}*0.01,2))`, result: "" } : null, // 1% del sueldo
         // Total final del asociado: total a descontar + Medife de todo su grupo + 1% del sueldo.
@@ -430,7 +432,7 @@ export async function buildCompanyMonthlyLiquidacion(
     return c;
   };
   const medifeSum = Number(people.reduce((t, p) => t + p.medifeTotal, 0).toFixed(2));
-  sumCell(10, medifeSum); // MEDIFE
+  sumCell(10, medifeSum); // OBRA SOCIAL
   sumCell(SUELDO_COL);
   sumCell(PCT_COL);
   sumCell(FINAL_COL, grandTotal);
